@@ -371,6 +371,61 @@ async fn main(_spawner: Spawner) {
             StudioEvent::Reboot => {
                 esp_hal::system::software_reset();
             }
+            StudioEvent::Screenshot => {
+                usb_studio.send_screenshot_rle(fb.buffer());
+            }
+            StudioEvent::SetView(p, s) => {
+                if screen_state < 3 {
+                    if screen_state == 0 {
+                        display.display_on();
+                        Timer::after(Duration::from_millis(20)).await;
+                    }
+                    display.set_brightness(brightness);
+                    screen_state = 3;
+                }
+                last_interaction = Instant::now();
+                cc_open = false;
+                cc_dragging = false;
+                match p {
+                    0 => {
+                        page = OmniPage::Watch;
+                        watchface_idx = s % 3;
+                        page_dirty = true;
+                    }
+                    1 => {
+                        page = OmniPage::Apps;
+                        app_deck.mark_dirty();
+                        page_dirty = true;
+                    }
+                    2 => {
+                        page = OmniPage::Vault;
+                        if s == 0 {
+                            vault_reader.close_note();
+                        } else if let Some(storage) = sd_storage.as_mut() {
+                            let idx = (s - 1) as usize;
+                            if let Some(raw) = storage.read_note_text(idx) {
+                                let title = storage
+                                    .notes
+                                    .get(idx)
+                                    .map(|n| n.display_name.clone())
+                                    .unwrap_or_default();
+                                vault_reader.open_markdown(idx, &title, &raw);
+                            }
+                        }
+                        vault_reader.mark_dirty();
+                        page_dirty = true;
+                    }
+                    3 => {
+                        page = OmniPage::Flash;
+                        page_dirty = true;
+                    }
+                    4 => {
+                        cc_open = true;
+                        cc_dirty = true;
+                    }
+                    _ => {}
+                }
+            }
         }
 
         // === 2. Automatic DVFS (240 MHz for animations/uploads/flashing, user freq idle) ===

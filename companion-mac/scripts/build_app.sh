@@ -87,8 +87,16 @@ for arg in "$@"; do
             echo "Installed to ${INSTALL_APP}"
             ;;
         --dmg)
-            hdiutil create -volname "Omni Studio" -srcfolder "$DIST_APP" -ov -format UDZO "$DIST_DIR/${APP_NAME}-${VERSION}.dmg" >/dev/null
-            echo "Created DMG at $DIST_DIR/${APP_NAME}-${VERSION}.dmg"
+            DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macos-arm64.dmg"
+            ZIP_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macos-arm64.zip"
+            SUM_PATH="$DIST_DIR/checksums-sha256.txt"
+            rm -f "$DMG_PATH" "$ZIP_PATH" "$SUM_PATH"
+            hdiutil create -volname "Omni Studio" -srcfolder "$DIST_APP" -ov -format UDZO "$DMG_PATH" >/dev/null
+            ditto -c -k --sequesterRsrc --keepParent "$DIST_APP" "$ZIP_PATH"
+            (cd "$DIST_DIR" && shasum -a 256 "$(basename "$DMG_PATH")" "$(basename "$ZIP_PATH")" > "$(basename "$SUM_PATH")")
+            echo "Created DMG: $DMG_PATH"
+            echo "Created ZIP: $ZIP_PATH"
+            echo "Created checksums: $SUM_PATH"
             ;;
     esac
 done

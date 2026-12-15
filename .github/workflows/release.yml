@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+          fi
+          CLEAN="${RAW#v}"
+          echo "tag=v${CLEAN}" >> "$GITHUB_OUTPUT"
+          echo "clean=${CLEAN}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        working-directory: companion-mac
+        run: swift test
+
+      - name: Package Omni Studio DMG, ZIP and checksums
+        working-directory: companion-mac
+        env:
+          VERSION: ${{ steps.version.outputs.clean }}
+        run: ./scripts/build_app.sh --dmg
+
+      - name: Prepare combined checksums
+        run: |
+          VER="${{ steps.version.outputs.clean }}"
+          cp bootloader/omni_bootloader_esp32s3.bin companion-mac/dist/
+          cp partitions/omni_32mb.csv companion-mac/dist/
+          (
+            cd companion-mac/dist
+            shasum -a 256 \
+              "OmniStudio-${VER}-macos-arm64.dmg" \
+              "OmniStudio-${VER}-macos-arm64.zip" \
+              "omni_bootloader_esp32s3.bin" \
+              "omni_32mb.csv" > checksums-sha256.txt
+          )
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VER="${{ steps.version.outputs.clean }}"
+          DMG="companion-mac/dist/OmniStudio-${VER}-macos-arm64.dmg"
+          ZIP="companion-mac/dist/OmniStudio-${VER}-macos-arm64.zip"
+          BL="companion-mac/dist/omni_bootloader_esp32s3.bin"
+          PT="companion-mac/dist/omni_32mb.csv"
+          SUM="companion-mac/dist/checksums-sha256.txt"
+
+          NOTES=$(cat <<'EOF'
+          ## Omni VERSION (ESP32-S3 Multi-Firmware Launcher + Omni Studio for macOS)
+
+          ### Omni Studio (macOS 14+, Apple Silicon)
+          1. Download `OmniStudio-VERSION-macos-arm64.dmg` (or `.zip`) and drag `OmniStudio.app` into `/Applications`.
+          2. Because this open-source build is ad-hoc signed, clear the macOS quarantine attribute once:
+             ```bash
+             xattr -cr /Applications/OmniStudio.app
+             ```
+          3. Launch `OmniStudio.app` and connect your Waveshare ESP32-S3-Touch-AMOLED-2.06 via USB-C.
+
+          ### Omni OS Firmware (ESP32-S3, 32 MB Flash)
+          Build and flash Omni OS with the included custom rollback bootloader (`omni_bootloader_esp32s3.bin`) and 6-slot partition table (`omni_32mb.csv`):
+          ```bash
+          ./scripts/flash_omni.sh /dev/cu.usbmodem1101
+          ```
+          EOF
+          )
+          NOTES="${NOTES//VERSION/${VER}}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$ZIP" "$BL" "$PT" "$SUM" --clobber
+          else
+            gh release create "$TAG" "$DMG" "$ZIP" "$BL" "$PT" "$SUM" \
+              --title "Omni ${TAG}" \
+              --notes "$NOTES"
+          fi

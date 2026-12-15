@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://github.com https://objects.githubusercontent.com; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0b0e14">
+  <link rel="apple-touch-icon" href="../.github/omni.png">
+  <link rel="icon" type="image/png" href="../.github/omni.png">
+  <title>Omni Web Studio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../.github/omni.png" alt="Omni" class="brand-icon">
+        <div>
+          <h1 data-i18n="title">Omni Web Studio</h1>
+          <p class="subtitle" data-i18n="subtitle">Cross-platform USB Serial studio (Windows, Linux, macOS)</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connBadge" class="badge badge-offline" data-i18n="disconnected">Disconnected</span>
+        <button id="langBtn" class="btn btn-ghost" type="button">FR / EN</button>
+        <button id="connectBtn" class="btn btn-primary" type="button" data-i18n="connect">Connect USB</button>
+      </div>
+    </header>
+
+    <div id="browserWarning" class="alert hidden" data-i18n="no_webserial"></div>
+    <div id="statusBar" class="status-bar hidden">
+      <span id="statusText"></span>
+      <progress id="progressBar" value="0" max="100"></progress>
+    </div>
+
+    <main class="grid">
+      <section class="card telemetry-card">
+        <div class="card-head">
+          <h2 data-i18n="device">Device</h2>
+          <div class="card-actions">
+            <button id="syncTimeBtn" class="btn btn-secondary" type="button" disabled data-i18n="sync_rtc">Sync Clock</button>
+            <button id="shotBtn" class="btn btn-secondary" type="button" disabled data-i18n="screenshot">Screenshot</button>
+            <button id="refreshBtn" class="btn btn-ghost" type="button" disabled data-i18n="refresh">Refresh</button>
+          </div>
+        </div>
+        <div class="stats-grid" id="statsGrid">
+          <div class="stat"><span class="stat-label" data-i18n="battery">Battery</span><strong id="statBatt">--</strong></div>
+          <div class="stat"><span class="stat-label" data-i18n="cpu">CPU</span><strong id="statCpu">--</strong></div>
+          <div class="stat"><span class="stat-label" data-i18n="sd">microSD</span><strong id="statSd">--</strong></div>
+          <div class="stat"><span class="stat-label" data-i18n="firmware">Omni OS</span><strong id="statVer">--</strong></div>
+        </div>
+        <h3 class="section-label" data-i18n="slots_title">32 MB Flash Cache (6 x 4 MB)</h3>
+        <div class="slots-grid" id="slotsGrid"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="apps_title">SD Apps (.bin & .ico)</h2>
+          <label class="btn btn-secondary file-btn">
+            <span data-i18n="upload_bin">Upload .bin / .png</span>
+            <input id="appFileInput" type="file" accept=".bin,.png,.jpg,.jpeg,.ico" multiple hidden>
+          </label>
+        </div>
+        <div id="dropApps" class="dropzone" data-i18n="drop_apps">Drop .bin firmwares or .png icons here</div>
+        <ul id="appsList" class="item-list"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="vault_title">Obsidian Vault (/VAULT)</h2>
+          <label class="btn btn-secondary file-btn">
+            <span data-i18n="upload_md">Upload .md</span>
+            <input id="vaultFileInput" type="file" accept=".md" multiple hidden>
+          </label>
+        </div>
+        <div id="dropVault" class="dropzone" data-i18n="drop_vault">Drop Obsidian .md notes here</div>
+        <ul id="vaultList" class="item-list"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="github_title">GitHub Releases</h2>
+          <button id="checkGhBtn" class="btn btn-secondary" type="button" data-i18n="check_updates">Check Updates</button>
+        </div>
+        <div class="gh-add">
+          <input id="ghInput" type="text" placeholder="owner/repo" autocomplete="off">
+          <button id="addGhBtn" class="btn btn-primary" type="button" data-i18n="add">Add</button>
+        </div>
+        <ul id="ghList" class="item-list"></ul>
+      </section>
+    </main>
+
+    <div id="shotModal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="card-head">
+          <h2 data-i18n="screenshot">Screenshot</h2>
+          <div class="card-actions">
+            <a id="shotDownload" class="btn btn-primary" download="omni_screenshot.png" data-i18n="download">Download PNG</a>
+            <button id="shotClose" class="btn btn-ghost" type="button" data-i18n="close">Close</button>
+          </div>
+        </div>
+        <canvas id="shotCanvas" width="410" height="502"></canvas>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

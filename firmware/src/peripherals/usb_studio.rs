@@ -35,6 +35,8 @@ pub const CMD_SYNC_TIME: u8 = 0x08;
 pub const CMD_LAUNCH_APP: u8 = 0x09;
 pub const CMD_CLEAR_SLOT: u8 = 0x0A;
 pub const CMD_REBOOT: u8 = 0x0B;
+pub const CMD_SCREENSHOT: u8 = 0x0C;
+pub const CMD_SET_VIEW: u8 = 0x0D;
 
 pub const RSP_OK: u8 = 0x80;
 pub const RSP_ERR: u8 = 0xFF;
@@ -70,6 +72,8 @@ pub enum StudioEvent {
     LaunchApp(usize),
     ClearSlot(u8),
     Reboot,
+    Screenshot,
+    SetView(u8, u8),
 }
 
 pub struct UsbStudio {
@@ -125,6 +129,54 @@ impl UsbStudio {
         self.write_all_raw(&h);
         if len > 0 {
             self.write_all_raw(&data[..len as usize]);
+        }
+    }
+
+    pub fn send_screenshot_rle(&mut self, pixels: &[u16]) {
+        // Stream RLE-encoded big-endian RGB565 framebuffer:
+        // Header: b"OMNI" + 0x81 + u32_le(rle_byte_len)
+        // Triples: [count: u8 (1..=255), px_hi: u8, px_lo: u8]
+        // Pass 1: compute exact RLE byte length
+        let mut rle_bytes: u32 = 0;
+        let mut i = 0;
+        while i < pixels.len() {
+            let p = pixels[i];
+            let mut run = 1usize;
+            while i + run < pixels.len() && run < 255 && pixels[i + run] == p {
+                run += 1;
+            }
+            rle_bytes += 3;
+            i += run;
+        }
+        let mut h = [0u8; 9];
+        h[0..4].copy_from_slice(&MAGIC);
+        h[4] = 0x81;
+        h[5..9].copy_from_slice(&rle_bytes.to_le_bytes());
+        self.write_all_raw(&h);
+
+        // Pass 2: stream RLE triples in small chunks
+        let mut chunk = [0u8; 240];
+        let mut cpos = 0usize;
+        i = 0;
+        while i < pixels.len() {
+            let p = pixels[i];
+            let mut run = 1usize;
+            while i + run < pixels.len() && run < 255 && pixels[i + run] == p {
+                run += 1;
+            }
+            let bytes = p.to_le_bytes(); // framebuffer already stores big-endian RGB565 in u16 memory order
+            chunk[cpos] = run as u8;
+            chunk[cpos + 1] = bytes[0];
+            chunk[cpos + 2] = bytes[1];
+            cpos += 3;
+            if cpos >= chunk.len() {
+                self.write_all_raw(&chunk[..cpos]);
+                cpos = 0;
+            }
+            i += run;
+        }
+        if cpos > 0 {
+            self.write_all_raw(&chunk[..cpos]);
         }
     }
 
@@ -400,6 +452,15 @@ impl UsbStudio {
             CMD_REBOOT => {
                 self.send_frame(RSP_OK, b"RST");
                 StudioEvent::Reboot
+            }
+
+            CMD_SCREENSHOT => StudioEvent::Screenshot,
+
+            CMD_SET_VIEW => {
+                let p = if len >= 1 { self.payload[0] } else { 0 };
+                let s = if len >= 2 { self.payload[1] } else { 0 };
+                self.send_frame(RSP_OK, b"VIEW");
+                StudioEvent::SetView(p, s)
             }
 
             _ => {

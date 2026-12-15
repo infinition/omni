@@ -33,8 +33,14 @@ enum StudioTab: String, CaseIterable, Identifiable {
 struct OmniStudioView: View {
     @ObservedObject var vm: OmniViewModel
     @ObservedObject var loc: Localizer
-    @State private var selectedTab: StudioTab = .dashboard
+    @State private var selectedTab: StudioTab
     @State private var repoInput: String = ""
+
+    init(vm: OmniViewModel, loc: Localizer, initialTab: StudioTab = .dashboard) {
+        self.vm = vm
+        self.loc = loc
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         NavigationSplitView {

@@ -7,18 +7,24 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   companion-macos:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: Run OmniStudioCore unit tests (including EN/FR i18n parity)
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Run unit tests (including EN/FR i18n parity)
         working-directory: companion-mac
         run: swift test
-      - name: Build OmniStudio release app bundle
+
+      - name: Build release app bundle
         working-directory: companion-mac
         run: ./scripts/build_app.sh
