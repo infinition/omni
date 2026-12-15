@@ -398,17 +398,37 @@ async fn main(_spawner: Spawner) {
             && !boot_held
             && !pwr_held
         {
+            // Verify VBUS hasn't just been plugged in before cutting USB PHY in Light Sleep
+            if let Ok(v) = power.is_vbus_in() {
+                vbus_present = v;
+            }
+        }
+
+        if screen_state == 0
+            && !vbus_present
+            && !usb_studio.is_uploading()
+            && !touch_held
+            && !boot_held
+            && !pwr_held
+        {
             sfx.shutdown(&mut audio_codec);
             let _ = touch_int.wakeup_enable(true, WakeEvent::LowLevel);
             let _ = boot_button.wakeup_enable(true, WakeEvent::LowLevel);
             let _ = pwr_button.wakeup_enable(true, WakeEvent::HighLevel);
             let gpio_wake = GpioWakeupSource::new();
-            let timer_wake = TimerWakeupSource::new(core::time::Duration::from_secs(30));
+            // 2 s cadence keeps Light Sleep ~0.8 mA while detecting USB hot-plug within 2 s
+            let timer_wake = TimerWakeupSource::new(core::time::Duration::from_secs(2));
             esp_rtc.sleep_light(&[&gpio_wake, &timer_wake]);
             let _ = touch_int.wakeup_enable(false, WakeEvent::LowLevel);
             let _ = boot_button.wakeup_enable(false, WakeEvent::LowLevel);
             let _ = pwr_button.wakeup_enable(false, WakeEvent::HighLevel);
             active_cpu_mhz = cpu_clock::set_cpu_mhz(user_cpu_mhz);
+            if let Ok(v) = power.is_vbus_in() {
+                vbus_present = v;
+                if vbus_present {
+                    next_battery = Instant::now();
+                }
+            }
         } else if swiping || cc_dragging || animating_list {
             // Locked 60 FPS TE VSync pacing
         } else if usb_studio.is_uploading() {
@@ -491,6 +511,12 @@ async fn main(_spawner: Spawner) {
                     if cc_open && min_changed {
                         cc_dirty = true;
                     }
+                }
+            }
+            if let Ok(v) = power.is_vbus_in() {
+                if v != vbus_present {
+                    vbus_present = v;
+                    next_battery = now;
                 }
             }
             next_rtc = now + Duration::from_secs(1);
