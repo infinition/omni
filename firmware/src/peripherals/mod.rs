@@ -1,0 +1,10 @@
+pub mod audio;
+pub mod cpu_clock;
+pub mod flash_manager;
+pub mod imu;
+pub mod power;
+pub mod rtc;
+pub mod sdcard;
+pub mod sfx_engine;
+pub mod touch;
+pub mod usb_studio;

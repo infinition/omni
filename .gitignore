@@ -1,0 +1,7 @@
+target/
+.build/
+dist/
+*.dmg
+*.zip
+*.bin
+.DS_Store
