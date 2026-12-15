@@ -47,6 +47,13 @@ public struct DeviceNoteItem: Codable, Identifiable, Equatable, Sendable {
     public let dir: String
 }
 
+public struct SdFileItem: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { "\(is_dir ? "D" : "F"):\(name)" }
+    public let name: String
+    public let size: Int
+    public let is_dir: Bool
+}
+
 public enum OmniCommand: UInt8, Sendable {
     case info = 0x01
     case listApps = 0x02
@@ -59,12 +66,27 @@ public enum OmniCommand: UInt8, Sendable {
     case launchApp = 0x09
     case clearSlot = 0x0A
     case reboot = 0x0B
+    case screenshot = 0x0C
+    case setView = 0x0D
+    case listDir = 0x0E
 }
 
-public enum OmniDir: UInt8, Sendable {
+public enum OmniDir: UInt8, CaseIterable, Identifiable, Sendable {
     case apps = 0
     case vault = 1
     case root = 2
+    case mp3 = 3
+
+    public var id: UInt8 { rawValue }
+
+    public var displayPath: String {
+        switch self {
+        case .apps: return "/APPS"
+        case .vault: return "/VAULT"
+        case .mp3: return "/MP3"
+        case .root: return "/"
+        }
+    }
 }
 
 public enum OmniProtocolError: Error, LocalizedError {
@@ -236,6 +258,11 @@ public final class OmniUsbClient: @unchecked Sendable {
         return try JSONDecoder().decode([DeviceNoteItem].self, from: data)
     }
 
+    public func listDir(_ dir: OmniDir) throws -> [SdFileItem] {
+        let data = try sendRequest(cmd: .listDir, payload: Data([dir.rawValue]), timeoutSec: 3.0)
+        return try JSONDecoder().decode([SdFileItem].self, from: data)
+    }
+
     public func syncCurrentTime() throws {
         let cal = Calendar.current
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
@@ -259,18 +286,18 @@ public final class OmniUsbClient: @unchecked Sendable {
     ) throws {
         var startPayload = Data([dir.rawValue])
         startPayload.append(contentsOf: fatName.utf8)
-        _ = try sendRequest(cmd: .uploadStart, payload: startPayload, timeoutSec: 4.0)
+        _ = try sendRequest(cmd: .uploadStart, payload: startPayload, timeoutSec: 8.0)
 
-        let chunkSize = 4096
+        let chunkSize = 2048
         var offset = 0
         while offset < data.count {
             let end = min(offset + chunkSize, data.count)
             let chunk = data.subdata(in: offset..<end)
-            _ = try sendRequest(cmd: .uploadChunk, payload: chunk, timeoutSec: 6.0)
+            _ = try sendRequest(cmd: .uploadChunk, payload: chunk, timeoutSec: 12.0)
             offset = end
             onProgress(Double(offset) / Double(max(1, data.count)))
         }
-        _ = try sendRequest(cmd: .uploadEnd, timeoutSec: 4.0)
+        _ = try sendRequest(cmd: .uploadEnd, timeoutSec: 8.0)
     }
 
     public func deleteFile(dir: OmniDir, fatName: String) throws {

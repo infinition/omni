@@ -8,6 +8,7 @@ enum StudioTab: String, CaseIterable, Identifiable {
     case apps
     case slots
     case vault
+    case sdCard
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum StudioTab: String, CaseIterable, Identifiable {
         case .apps: return "square.grid.2x2"
         case .slots: return "memorychip"
         case .vault: return "doc.text"
+        case .sdCard: return "sdcard"
         }
     }
 
@@ -26,6 +28,7 @@ enum StudioTab: String, CaseIterable, Identifiable {
         case .apps: return "studio_tab_apps"
         case .slots: return "studio_tab_slots"
         case .vault: return "studio_tab_vault"
+        case .sdCard: return "studio_tab_sd"
         }
     }
 }
@@ -109,6 +112,7 @@ struct OmniStudioView: View {
                     case .apps: appsView
                     case .slots: slotsView
                     case .vault: vaultView
+                    case .sdCard: sdFilesView
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -466,6 +470,98 @@ struct OmniStudioView: View {
         }
     }
 
+    private var sdFilesView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Picker("SD Folder", selection: Binding(
+                        get: { vm.selectedSdDir },
+                        set: { vm.selectSdDir($0) }
+                    )) {
+                        ForEach([OmniDir.mp3, OmniDir.apps, OmniDir.vault, OmniDir.root]) { dir in
+                            Text(dir.displayPath).tag(dir)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 360)
+
+                    Spacer()
+
+                    Button(loc.t("studio_sd_upload")) {
+                        pickFiles(types: [.item], dir: vm.selectedSdDir, rawToTargetDir: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(vm.connectedPort == nil || vm.isBusy)
+                }
+
+                VStack(spacing: 8) {
+                    Image(systemName: "sdcard.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.orange)
+                    Text("\(loc.t("studio_sd_drop")) (\(vm.selectedSdDir.displayPath))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+                        .foregroundStyle(.orange.opacity(0.45))
+                )
+                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                    handleDrop(providers: providers, dir: vm.selectedSdDir, rawToTargetDir: true)
+                }
+
+                if vm.sdFiles.isEmpty {
+                    Text(loc.t("studio_sd_empty"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                } else {
+                    ForEach(vm.sdFiles) { item in
+                        HStack(spacing: 12) {
+                            Image(systemName: item.is_dir ? "folder.fill" : (item.name.hasSuffix(".MP3") ? "music.note" : "doc.fill"))
+                                .foregroundStyle(item.is_dir ? .blue : (item.name.hasSuffix(".MP3") ? .pink : .orange))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).font(.body.weight(.medium))
+                                if !item.is_dir {
+                                    Text(formatSize(item.size))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if !item.is_dir {
+                                Button(role: .destructive) {
+                                    vm.deleteFile(dir: vm.selectedSdDir, name: item.name)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(vm.isBusy)
+                            }
+                        }
+                        .padding(12)
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .onAppear {
+            vm.selectSdDir(vm.selectedSdDir)
+        }
+    }
+
+    private func formatSize(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 {
+            return String(format: "%.2f MB", Double(bytes) / 1_048_576.0)
+        }
+        return "\(max(1, bytes / 1024)) KB"
+    }
+
     private func statCard(title: String, value: String, icon: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -480,13 +576,13 @@ struct OmniStudioView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func pickFiles(types: [UTType], dir: OmniDir) {
+    private func pickFiles(types: [UTType], dir: OmniDir, rawToTargetDir: Bool = false) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = types
         if panel.runModal() == .OK {
-            vm.uploadLocalFiles(panel.urls, targetDir: dir)
+            vm.uploadLocalFiles(panel.urls, targetDir: dir, rawToTargetDir: rawToTargetDir)
         }
     }
 
@@ -500,14 +596,14 @@ struct OmniStudioView: View {
         }
     }
 
-    private func handleDrop(providers: [NSItemProvider], dir: OmniDir) -> Bool {
+    private func handleDrop(providers: [NSItemProvider], dir: OmniDir, rawToTargetDir: Bool = false) -> Bool {
         var foundAny = false
         for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             foundAny = true
             p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                 if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                     Task { @MainActor in
-                        vm.uploadLocalFiles([url], targetDir: dir)
+                        vm.uploadLocalFiles([url], targetDir: dir, rawToTargetDir: rawToTargetDir)
                     }
                 }
             }

@@ -82,6 +82,26 @@
 
       <section class="card">
         <div class="card-head">
+          <h2 data-i18n="sd_files_title">SD Card Files</h2>
+          <div class="card-actions">
+            <select id="sdDirSelect" class="btn btn-secondary">
+              <option value="3">/MP3</option>
+              <option value="0">/APPS</option>
+              <option value="1">/VAULT</option>
+              <option value="2">/</option>
+            </select>
+            <label class="btn btn-secondary file-btn">
+              <span data-i18n="upload_any">Upload Files</span>
+              <input id="sdFileInput" type="file" multiple hidden>
+            </label>
+          </div>
+        </div>
+        <div id="dropSd" class="dropzone" data-i18n="drop_sd">Drop .mp3 or any files into this SD folder</div>
+        <ul id="sdFilesList" class="item-list"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
           <h2 data-i18n="github_title">GitHub Releases</h2>
           <button id="checkGhBtn" class="btn btn-secondary" type="button" data-i18n="check_updates">Check Updates</button>
         </div>

@@ -37,6 +37,7 @@ pub const CMD_CLEAR_SLOT: u8 = 0x0A;
 pub const CMD_REBOOT: u8 = 0x0B;
 pub const CMD_SCREENSHOT: u8 = 0x0C;
 pub const CMD_SET_VIEW: u8 = 0x0D;
+pub const CMD_LIST_DIR: u8 = 0x0E;
 
 pub const RSP_OK: u8 = 0x80;
 pub const RSP_ERR: u8 = 0xFF;
@@ -85,6 +86,7 @@ pub struct UsbStudio {
     expected_len: usize,
     active_cmd: u8,
     uploading: bool,
+    upload_idle_spins: u32,
     pub host_connected: bool,
 }
 
@@ -99,6 +101,7 @@ impl UsbStudio {
             expected_len: 0,
             active_cmd: 0,
             uploading: false,
+            upload_idle_spins: 0,
             host_connected: false,
         }
     }
@@ -188,10 +191,13 @@ impl UsbStudio {
         telem: &TelemetrySnapshot,
     ) -> StudioEvent {
         // Drain up to 4300 bytes per poll (handles a full 4 KB upload chunk in one pass)
+        let mut got_any = false;
         for _ in 0..4300 {
             let Ok(byte) = self.usb.read_byte() else {
                 break;
             };
+            got_any = true;
+            self.upload_idle_spins = 0;
 
             if self.hdr_pos < 7 {
                 if self.hdr_pos < 4 {
@@ -236,6 +242,20 @@ impl UsbStudio {
                     if !matches!(evt, StudioEvent::None) {
                         return evt;
                     }
+                }
+            }
+        }
+        if self.uploading && !got_any {
+            self.upload_idle_spins = self.upload_idle_spins.saturating_add(1);
+            // ~5 s safety abort if USB host disconnects mid-upload
+            if self.upload_idle_spins > 500_000 {
+                self.uploading = false;
+                self.hdr_pos = 0;
+                self.payload_pos = 0;
+                self.expected_len = 0;
+                if let Some(storage) = sd.as_mut() {
+                    storage.close_open();
+                    storage.rescan();
                 }
             }
         }
@@ -356,12 +376,14 @@ impl UsbStudio {
                 let kind = match self.payload[0] {
                     0 => SdDirKind::Apps,
                     1 => SdDirKind::Vault,
+                    3 => SdDirKind::Mp3,
                     _ => SdDirKind::Root,
                 };
                 let name = core::str::from_utf8(&self.payload[1..len]).unwrap_or("");
                 if let Some(storage) = sd.as_mut() {
                     if storage.create_file(kind, name) {
                         self.uploading = true;
+                        self.upload_idle_spins = 0;
                         self.send_frame(RSP_OK, b"OPEN");
                         return StudioEvent::None;
                     }
@@ -402,6 +424,7 @@ impl UsbStudio {
                 let kind = match self.payload[0] {
                     0 => SdDirKind::Apps,
                     1 => SdDirKind::Vault,
+                    3 => SdDirKind::Mp3,
                     _ => SdDirKind::Root,
                 };
                 let name = core::str::from_utf8(&self.payload[1..len]).unwrap_or("");
@@ -461,6 +484,36 @@ impl UsbStudio {
                 let s = if len >= 2 { self.payload[1] } else { 0 };
                 self.send_frame(RSP_OK, b"VIEW");
                 StudioEvent::SetView(p, s)
+            }
+
+            CMD_LIST_DIR => {
+                let code = if len >= 1 { self.payload[0] } else { 2 };
+                let kind = match code {
+                    0 => SdDirKind::Apps,
+                    1 => SdDirKind::Vault,
+                    3 => SdDirKind::Mp3,
+                    _ => SdDirKind::Root,
+                };
+                let mut json = String::from("[");
+                if let Some(storage) = sd.as_mut() {
+                    let entries = storage.list_dir(kind);
+                    for (i, (name, size, is_dir)) in entries.iter().enumerate() {
+                        let item = format!(
+                            "{{\"name\":\"{}\",\"size\":{},\"is_dir\":{}}}",
+                            name, size, is_dir
+                        );
+                        if json.len() + item.len() + 3 >= MAX_PAYLOAD {
+                            break;
+                        }
+                        if i > 0 {
+                            json.push(',');
+                        }
+                        json.push_str(&item);
+                    }
+                }
+                json.push(']');
+                self.send_frame(RSP_OK, json.as_bytes());
+                StudioEvent::None
             }
 
             _ => {

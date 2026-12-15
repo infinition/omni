@@ -8,6 +8,8 @@ public final class OmniViewModel: ObservableObject {
     @Published public var telemetry: OmniTelemetry?
     @Published public var apps: [DeviceAppItem] = []
     @Published public var notes: [DeviceNoteItem] = []
+    @Published public var selectedSdDir: OmniDir = .mp3
+    @Published public var sdFiles: [SdFileItem] = []
     @Published public var trackedRepos: [TrackedGitHubApp] = GitHubTracker.loadTracked()
 
     @Published public var isBusy = false
@@ -60,11 +62,14 @@ public final class OmniViewModel: ObservableObject {
                 let info = try clientRef.fetchInfo()
                 let appList = try clientRef.listApps()
                 let noteList = try clientRef.listVault()
+                let curDir = await MainActor.run { self?.selectedSdDir ?? .mp3 }
+                let dirFiles = (try? clientRef.listDir(curDir)) ?? []
                 await MainActor.run {
                     self?.connectedPort = target
                     self?.telemetry = info
                     self?.apps = appList
                     self?.notes = noteList
+                    self?.sdFiles = dirFiles
                     self?.errorMessage = nil
                 }
             } catch {
@@ -88,10 +93,13 @@ public final class OmniViewModel: ObservableObject {
                 let info = try clientRef.fetchInfo()
                 let appList = try clientRef.listApps()
                 let noteList = try clientRef.listVault()
+                let curDir = await MainActor.run { self?.selectedSdDir ?? .mp3 }
+                let dirFiles = (try? clientRef.listDir(curDir)) ?? []
                 await MainActor.run {
                     self?.telemetry = info
                     self?.apps = appList
                     self?.notes = noteList
+                    self?.sdFiles = dirFiles
                     self?.errorMessage = nil
                 }
             } catch {
@@ -135,7 +143,19 @@ public final class OmniViewModel: ObservableObject {
         }
     }
 
-    public func uploadLocalFiles(_ urls: [URL], targetDir: OmniDir) {
+    public func selectSdDir(_ dir: OmniDir) {
+        selectedSdDir = dir
+        guard connectedPort != nil, !isBusy else { return }
+        let clientRef = client
+        Task.detached { [weak self] in
+            let files = (try? clientRef.listDir(dir)) ?? []
+            await MainActor.run {
+                self?.sdFiles = files
+            }
+        }
+    }
+
+    public func uploadLocalFiles(_ urls: [URL], targetDir: OmniDir, rawToTargetDir: Bool = false) {
         guard connectedPort != nil, !isBusy, !urls.isEmpty else { return }
         isBusy = true
         errorMessage = nil
@@ -154,14 +174,14 @@ public final class OmniViewModel: ObservableObject {
                 let fatName: String
                 let dir: OmniDir
 
-                if ext == "png" || ext == "jpg" || ext == "jpeg" {
+                if !rawToTargetDir && (ext == "png" || ext == "jpg" || ext == "jpeg") {
                     guard let iconData = OmniFrameCodec.convertImageToRgb565Icon(url: url) else {
                         continue
                     }
                     uploadData = iconData
                     fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent, forcedExt: "ICO")
                     dir = .apps
-                } else if ext == "md" {
+                } else if !rawToTargetDir && ext == "md" {
                     guard let raw = try? Data(contentsOf: url) else { continue }
                     uploadData = raw
                     fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent, forcedExt: "MD")

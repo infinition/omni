@@ -186,7 +186,7 @@ async fn main(_spawner: Spawner) {
             println!("[SD] {} MB detected", bytes / 1024 / 1024);
             sd_card.spi(|dev| {
                 let fast = SpiConfig::default()
-                    .with_frequency(Rate::from_mhz(4))
+                    .with_frequency(Rate::from_mhz(16))
                     .with_mode(SpiMode::_0);
                 let _ = dev.bus_mut().apply_config(&fast);
             });
@@ -329,8 +329,21 @@ async fn main(_spawner: Spawner) {
         match usb_studio.poll(&mut sd_storage, &flash_mgr, &telem) {
             StudioEvent::None => {}
             StudioEvent::FilesChanged => {
+                let new_apps = sd_storage.as_ref().map_or(0, |s| s.apps.len());
+                let new_notes = sd_storage.as_ref().map_or(0, |s| s.notes.len());
+                app_deck.stop_scroll(new_apps);
+                vault_reader.stop_scroll(new_notes);
                 app_deck.mark_dirty();
                 vault_reader.mark_dirty();
+                if screen_state < 3 {
+                    if screen_state == 0 {
+                        display.display_on();
+                        Timer::after(Duration::from_millis(20)).await;
+                    }
+                    display.set_brightness(brightness);
+                    screen_state = 3;
+                }
+                last_interaction = Instant::now();
                 page_dirty = true;
                 sfx.play(&mut audio_codec, SoundEffect::ToggleOn, Instant::now());
             }
@@ -429,6 +442,14 @@ async fn main(_spawner: Spawner) {
         }
 
         // === 2. Automatic DVFS (240 MHz for animations/uploads/flashing, user freq idle) ===
+        if usb_studio.is_uploading() {
+            if active_cpu_mhz != 240 {
+                active_cpu_mhz = cpu_clock::set_cpu_mhz(240);
+            }
+            last_interaction = Instant::now();
+            // Dedicated tight USB RX + SD write loop: zero display/sleep stalls, ~4-5x throughput!
+            continue;
+        }
         let animating_list = !cc_open
             && ((page == OmniPage::Apps && (app_deck.is_animating(apps_count) || was_touching))
                 || (page == OmniPage::Vault && (vault_reader.is_animating(notes_count) || was_touching)));

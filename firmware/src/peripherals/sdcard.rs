@@ -175,6 +175,7 @@ pub enum SdDirKind {
     Apps = 0,
     Vault = 1,
     Root = 2,
+    Mp3 = 3,
 }
 
 #[derive(Clone)]
@@ -205,6 +206,7 @@ where
     root_dir: RawDirectory,
     apps_dir: Option<RawDirectory>,
     vault_dir: Option<RawDirectory>,
+    mp3_dir: Option<RawDirectory>,
     pub apps: Vec<BinAppEntry>,
     pub notes: Vec<VaultNoteEntry>,
     open_file: Option<RawFile>,
@@ -227,11 +229,13 @@ where
         let volume = volume_mgr.open_raw_volume(VolumeIdx(0))?;
         let root_dir = volume_mgr.open_root_dir(volume)?;
 
-        // Ensure /APPS and /VAULT directories exist for drag-and-drop & USB Studio
+        // Ensure /APPS, /VAULT, and /MP3 directories exist for drag-and-drop & USB Studio
         let _ = volume_mgr.make_dir_in_dir(root_dir, "APPS");
         let _ = volume_mgr.make_dir_in_dir(root_dir, "VAULT");
+        let _ = volume_mgr.make_dir_in_dir(root_dir, "MP3");
         let apps_dir = volume_mgr.open_dir(root_dir, "APPS").ok();
         let vault_dir = volume_mgr.open_dir(root_dir, "VAULT").ok();
+        let mp3_dir = volume_mgr.open_dir(root_dir, "MP3").ok();
 
         let mut storage = Self {
             volume_mgr,
@@ -239,6 +243,7 @@ where
             root_dir,
             apps_dir,
             vault_dir,
+            mp3_dir,
             apps: Vec::new(),
             notes: Vec::new(),
             open_file: None,
@@ -437,7 +442,35 @@ where
             SdDirKind::Apps => self.apps_dir.unwrap_or(self.root_dir),
             SdDirKind::Vault => self.vault_dir.unwrap_or(self.root_dir),
             SdDirKind::Root => self.root_dir,
+            SdDirKind::Mp3 => self.mp3_dir.unwrap_or(self.root_dir),
         }
+    }
+
+    pub fn list_dir(&mut self, kind: SdDirKind) -> Vec<(String, u32, bool)> {
+        self.close_open();
+        let dir = self.resolve_dir(kind);
+        let mut out = Vec::new();
+        let _ = self.volume_mgr.iterate_dir(dir, |entry| {
+            let base = core::str::from_utf8(entry.name.base_name())
+                .unwrap_or("")
+                .trim();
+            let ext = core::str::from_utf8(entry.name.extension())
+                .unwrap_or("")
+                .trim();
+            if base.is_empty() || base == "." || base == ".." {
+                return;
+            }
+            if entry.attributes.is_volume() || entry.attributes.is_hidden() {
+                return;
+            }
+            let full = if ext.is_empty() {
+                String::from(base)
+            } else {
+                format!("{}.{}", base, ext)
+            };
+            out.push((full, entry.size, entry.attributes.is_directory()));
+        });
+        out
     }
 
     pub fn create_file(&mut self, kind: SdDirKind, name: &str) -> bool {

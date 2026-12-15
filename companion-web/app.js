@@ -15,6 +15,7 @@
     CLEAR_SLOT: 0x0a,
     REBOOT: 0x0b,
     SCREENSHOT: 0x0c,
+    LIST_DIR: 0x0e,
   };
 
   const I18N = {
@@ -41,6 +42,9 @@
       vault_title: "Obsidian Vault (/VAULT)",
       upload_md: "Upload .md",
       drop_vault: "Drop Obsidian .md notes here",
+      sd_files_title: "SD Card Files",
+      upload_any: "Upload Files",
+      drop_sd: "Drop .mp3 or any files into this SD folder",
       github_title: "GitHub Releases",
       check_updates: "Check Updates",
       add: "Add",
@@ -78,6 +82,9 @@
       vault_title: "Coffre Obsidian (/VAULT)",
       upload_md: "Envoyer .md",
       drop_vault: "Déposez vos notes Obsidian .md ici",
+      sd_files_title: "Fichiers carte SD",
+      upload_any: "Envoyer fichiers",
+      drop_sd: "Déposez vos .mp3 ou tout fichier dans ce dossier SD",
       github_title: "Releases GitHub",
       check_updates: "Vérifier",
       add: "Ajouter",
@@ -267,9 +274,12 @@
       const info = JSON.parse(dec.decode(await sendCommand(CMD.INFO)));
       const apps = JSON.parse(dec.decode(await sendCommand(CMD.LIST_APPS)));
       const notes = JSON.parse(dec.decode(await sendCommand(CMD.LIST_VAULT)));
+      const sdCode = parseInt($("sdDirSelect").value, 10) || 3;
+      const sdItems = JSON.parse(dec.decode(await sendCommand(CMD.LIST_DIR, new Uint8Array([sdCode]))));
       renderTelemetry(info);
       renderApps(apps);
       renderVault(notes);
+      renderSdFiles(sdItems, sdCode);
       setStatus("", null);
     } catch (err) {
       setStatus(err.message, null);
@@ -385,6 +395,41 @@
     }
   }
 
+  function renderSdFiles(items, dirCode) {
+    const ul = $("sdFilesList");
+    ul.innerHTML = "";
+    for (const f of items) {
+      const li = document.createElement("li");
+      li.className = "item-row";
+      const info = document.createElement("div");
+      info.className = "item-info";
+      const nm = document.createElement("span");
+      nm.className = "item-name";
+      nm.textContent = f.is_dir ? `${f.name}/` : f.name;
+      const sub = document.createElement("span");
+      sub.className = "item-sub";
+      sub.textContent = f.is_dir ? "DIR" : (f.size >= 1048576 ? `${(f.size / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`);
+      info.append(nm, sub);
+      li.append(info);
+      if (!f.is_dir) {
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-danger";
+        delBtn.type = "button";
+        delBtn.textContent = t("del");
+        delBtn.addEventListener("click", async () => {
+          const enc = new TextEncoder().encode(f.name);
+          const pl = new Uint8Array(1 + enc.length);
+          pl[0] = dirCode;
+          pl.set(enc, 1);
+          await sendCommand(CMD.DELETE_FILE, pl);
+          await refreshAll();
+        });
+        li.append(delBtn);
+      }
+      ul.append(li);
+    }
+  }
+
   async function convertImageToRgb565(file) {
     const bmp = await createImageBitmap(file);
     const c = document.createElement("canvas");
@@ -415,14 +460,14 @@
       const startPl = new Uint8Array(1 + enc.length);
       startPl[0] = dirCode;
       startPl.set(enc, 1);
-      await sendCommand(CMD.UPLOAD_START, startPl, 4000);
+      await sendCommand(CMD.UPLOAD_START, startPl, 8000);
       const CHUNK = 2048;
       for (let off = 0; off < bytes.length; off += CHUNK) {
         const slice = bytes.subarray(off, Math.min(off + CHUNK, bytes.length));
-        await sendCommand(CMD.UPLOAD_CHUNK, slice, 5000);
+        await sendCommand(CMD.UPLOAD_CHUNK, slice, 12000);
         setStatus(`${t("uploading")} ${fatName}...`, Math.min(1, (off + slice.length) / Math.max(1, bytes.length)));
       }
-      await sendCommand(CMD.UPLOAD_END, new Uint8Array(0), 5000);
+      await sendCommand(CMD.UPLOAD_END, new Uint8Array(0), 8000);
     } finally {
       busy = false;
       updateConnectionUI();
@@ -611,8 +656,32 @@
     });
     $("appFileInput").addEventListener("change", (e) => handleFiles(e.target.files, 0));
     $("vaultFileInput").addEventListener("change", (e) => handleFiles(e.target.files, 1));
+    $("sdFileInput").addEventListener("change", async (e) => {
+      if (!port) return;
+      const dirCode = parseInt($("sdDirSelect").value, 10) || 3;
+      for (const file of Array.from(e.target.files)) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        await uploadBuffer(dirCode, sanitizeFat83(file.name), buf);
+      }
+      await refreshAll();
+    });
+    $("sdDirSelect").addEventListener("change", refreshAll);
     wireDropzone($("dropApps"), 0);
     wireDropzone($("dropVault"), 1);
+    const dropSd = $("dropSd");
+    dropSd.addEventListener("dragover", (e) => { e.preventDefault(); dropSd.classList.add("dragover"); });
+    dropSd.addEventListener("dragleave", () => dropSd.classList.remove("dragover"));
+    dropSd.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dropSd.classList.remove("dragover");
+      if (!port || !e.dataTransfer || !e.dataTransfer.files.length) return;
+      const dirCode = parseInt($("sdDirSelect").value, 10) || 3;
+      for (const file of Array.from(e.dataTransfer.files)) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        await uploadBuffer(dirCode, sanitizeFat83(file.name), buf);
+      }
+      await refreshAll();
+    });
     $("checkGhBtn").addEventListener("click", checkGitHub);
     $("addGhBtn").addEventListener("click", () => {
       const raw = $("ghInput").value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/, "");
