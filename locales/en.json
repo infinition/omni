@@ -58,5 +58,17 @@
   "studio_telemetry_cpu": "CPU Clock",
   "studio_telemetry_sd": "microSD",
   "studio_telemetry_slots": "Cached Slots",
-  "studio_refresh": "Refresh"
+  "studio_refresh": "Refresh",
+  "studio_gh_section": "GitHub Release Feeds",
+  "studio_gh_add_placeholder": "owner/repo or GitHub URL",
+  "studio_gh_add": "Track Repo",
+  "studio_gh_check": "Check Updates",
+  "studio_gh_update": "Update to Watch",
+  "studio_gh_install": "Install to Watch",
+  "studio_gh_up_to_date": "Up to date",
+  "studio_gh_no_bin": "No .bin asset in latest release",
+  "studio_vault_folder": "Sync Obsidian Folder",
+  "studio_clear_all": "Wipe All Slots",
+  "studio_clear_slot": "Clear",
+  "studio_language": "Language"
 }

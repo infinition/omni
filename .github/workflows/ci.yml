@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  companion-macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run OmniStudioCore unit tests (including EN/FR i18n parity)
+        working-directory: companion-mac
+        run: swift test
+      - name: Build OmniStudio release app bundle
+        working-directory: companion-mac
+        run: ./scripts/build_app.sh

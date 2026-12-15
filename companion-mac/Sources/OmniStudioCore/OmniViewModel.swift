@@ -1,0 +1,374 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+public final class OmniViewModel: ObservableObject {
+    @Published public var connectedPort: String?
+    @Published public var availablePorts: [String] = []
+    @Published public var telemetry: OmniTelemetry?
+    @Published public var apps: [DeviceAppItem] = []
+    @Published public var notes: [DeviceNoteItem] = []
+    @Published public var trackedRepos: [TrackedGitHubApp] = GitHubTracker.loadTracked()
+
+    @Published public var isBusy = false
+    @Published public var transferLabel: String = ""
+    @Published public var transferProgress: Double = 0.0
+    @Published public var statusMessage: String = ""
+    @Published public var errorMessage: String?
+
+    private let client = OmniUsbClient()
+    private var pollTask: Task<Void, Never>?
+
+    public init() {
+        scanAndConnect()
+        startAutoPoll()
+    }
+
+    deinit {
+        pollTask?.cancel()
+    }
+
+    public func startAutoPoll() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self else { return }
+                if !self.isBusy {
+                    if self.connectedPort != nil {
+                        await self.refreshTelemetryOnly()
+                    } else {
+                        self.scanAndConnect()
+                    }
+                }
+            }
+        }
+    }
+
+    public func scanAndConnect() {
+        let ports = OmniUsbClient.discoverPorts()
+        availablePorts = ports
+        guard let target = ports.first else {
+            connectedPort = nil
+            telemetry = nil
+            return
+        }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                try clientRef.connect(port: target)
+                let info = try clientRef.fetchInfo()
+                let appList = try clientRef.listApps()
+                let noteList = try clientRef.listVault()
+                await MainActor.run {
+                    self?.connectedPort = target
+                    self?.telemetry = info
+                    self?.apps = appList
+                    self?.notes = noteList
+                    self?.errorMessage = nil
+                }
+            } catch {
+                clientRef.disconnect()
+                await MainActor.run {
+                    self?.connectedPort = nil
+                    self?.telemetry = nil
+                }
+            }
+        }
+    }
+
+    public func refreshAll() {
+        guard connectedPort != nil, !isBusy else {
+            scanAndConnect()
+            return
+        }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                let info = try clientRef.fetchInfo()
+                let appList = try clientRef.listApps()
+                let noteList = try clientRef.listVault()
+                await MainActor.run {
+                    self?.telemetry = info
+                    self?.apps = appList
+                    self?.notes = noteList
+                    self?.errorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self?.connectedPort = nil
+                    self?.telemetry = nil
+                }
+            }
+        }
+    }
+
+    private func refreshTelemetryOnly() async {
+        guard connectedPort != nil else { return }
+        let clientRef = client
+        let result = await Task.detached { () -> OmniTelemetry? in
+            try? clientRef.fetchInfo()
+        }.value
+        if let info = result {
+            telemetry = info
+        } else {
+            connectedPort = nil
+            telemetry = nil
+        }
+    }
+
+    public func syncClock() {
+        guard connectedPort != nil, !isBusy else { return }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                try clientRef.syncCurrentTime()
+                await MainActor.run {
+                    self?.statusMessage = "RTC synced"
+                    self?.errorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self?.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func uploadLocalFiles(_ urls: [URL], targetDir: OmniDir) {
+        guard connectedPort != nil, !isBusy, !urls.isEmpty else { return }
+        isBusy = true
+        errorMessage = nil
+        let clientRef = client
+
+        Task {
+            defer {
+                isBusy = false
+                transferLabel = ""
+                transferProgress = 0
+                refreshAll()
+            }
+            for url in urls {
+                let ext = url.pathExtension.lowercased()
+                let uploadData: Data
+                let fatName: String
+                let dir: OmniDir
+
+                if ext == "png" || ext == "jpg" || ext == "jpeg" {
+                    guard let iconData = OmniFrameCodec.convertImageToRgb565Icon(url: url) else {
+                        continue
+                    }
+                    uploadData = iconData
+                    fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent, forcedExt: "ICO")
+                    dir = .apps
+                } else if ext == "md" {
+                    guard let raw = try? Data(contentsOf: url) else { continue }
+                    uploadData = raw
+                    fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent, forcedExt: "MD")
+                    dir = .vault
+                } else {
+                    guard let raw = try? Data(contentsOf: url) else { continue }
+                    uploadData = raw
+                    fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent)
+                    dir = targetDir
+                }
+
+                transferLabel = fatName
+                transferProgress = 0
+                let onProg: @Sendable (Double) -> Void = { [weak self = self] pct in
+                    Task { @MainActor in self?.transferProgress = pct }
+                }
+                do {
+                    try await Task.detached {
+                        try clientRef.uploadFile(dir: dir, fatName: fatName, data: uploadData, onProgress: onProg)
+                    }.value
+                } catch {
+                    errorMessage = error.localizedDescription
+                    break
+                }
+            }
+        }
+    }
+
+    public func syncObsidianFolder(_ folderURL: URL) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let mdFiles = items.filter { $0.pathExtension.lowercased() == "md" }
+        uploadLocalFiles(mdFiles, targetDir: .vault)
+    }
+
+    public func deleteFile(dir: OmniDir, name: String) {
+        guard connectedPort != nil, !isBusy else { return }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                try clientRef.deleteFile(dir: dir, fatName: name)
+                await MainActor.run { self?.refreshAll() }
+            } catch {
+                await MainActor.run { self?.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    public func launchApp(index: Int) {
+        guard connectedPort != nil, !isBusy else { return }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                try clientRef.launchApp(index: index)
+                await MainActor.run {
+                    self?.statusMessage = "Launching..."
+                    self?.connectedPort = nil
+                }
+            } catch {
+                await MainActor.run { self?.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    public func clearSlot(_ slot: UInt8) {
+        guard connectedPort != nil, !isBusy else { return }
+        let clientRef = client
+        Task.detached { [weak self] in
+            do {
+                try clientRef.clearSlot(slot)
+                await MainActor.run { self?.refreshAll() }
+            } catch {
+                await MainActor.run { self?.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Force-return to Omni OS (factory partition) from ANY running third-party .bin
+    /// by erasing the 8 KB otadata partition at 0xF000 via espflash.
+    public func returnToOmniRecovery() {
+        let port = connectedPort ?? OmniUsbClient.discoverPorts().first ?? "/dev/cu.usbmodem1101"
+        isBusy = true
+        transferLabel = "Return to Omni"
+        transferProgress = 0.5
+        client.disconnect()
+        connectedPort = nil
+
+        Task.detached { [weak self] in
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
+            try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            var env = ProcessInfo.processInfo.environment
+            let cargoBin = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".cargo/bin").path
+            env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+            proc.environment = env
+            proc.arguments = ["espflash", "write-bin", "--port", port, "0xF000", tmp.path]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = pipe
+
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                try? FileManager.default.removeItem(at: tmp)
+                let ok = proc.terminationStatus == 0
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                await MainActor.run {
+                    self?.isBusy = false
+                    self?.transferLabel = ""
+                    self?.transferProgress = 0
+                    if ok {
+                        self?.statusMessage = "Booted back to Omni OS"
+                        self?.errorMessage = nil
+                        self?.scanAndConnect()
+                    } else {
+                        let msg = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "espflash failed"
+                        self?.errorMessage = msg
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self?.isBusy = false
+                    self?.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    // === GitHub Releases Tracker (Folio-style 1-click firmware updates) ===
+
+    public func addGitHubRepo(_ rawInput: String) {
+        guard let slug = GitHubTracker.normalizeSlug(rawInput) else { return }
+        if trackedRepos.contains(where: { $0.id == slug.lowercased() }) { return }
+        let repoName = slug.split(separator: "/").last.map(String.init) ?? "APP"
+        let fatName = OmniFrameCodec.sanitizeFat83(name: repoName, forcedExt: "BIN")
+        let item = TrackedGitHubApp(
+            repoSlug: slug,
+            targetFatName: fatName,
+            installedTag: nil,
+            latestTag: nil,
+            latestBinURL: nil,
+            latestBinSize: nil,
+            latestReleaseURL: nil,
+            lastChecked: nil
+        )
+        trackedRepos.append(item)
+        GitHubTracker.saveTracked(trackedRepos)
+        Task { await checkGitHubUpdates() }
+    }
+
+    public func removeGitHubRepo(id: String) {
+        trackedRepos.removeAll { $0.id == id }
+        GitHubTracker.saveTracked(trackedRepos)
+    }
+
+    public func checkGitHubUpdates() async {
+        for idx in trackedRepos.indices {
+            let slug = trackedRepos[idx].repoSlug
+            if let rel = try? await GitHubTracker.fetchLatestRelease(slug: slug) {
+                trackedRepos[idx].latestTag = rel.tag
+                trackedRepos[idx].latestReleaseURL = rel.htmlURL
+                trackedRepos[idx].latestBinURL = rel.binURL
+                trackedRepos[idx].latestBinSize = rel.binSize
+                trackedRepos[idx].lastChecked = Date()
+            }
+        }
+        GitHubTracker.saveTracked(trackedRepos)
+    }
+
+    public func installLatestFromGitHub(_ repo: TrackedGitHubApp) {
+        guard connectedPort != nil, !isBusy, let binURL = repo.latestBinURL else { return }
+        isBusy = true
+        transferLabel = "\(repo.targetFatName) (\(repo.latestTag ?? ""))"
+        transferProgress = 0.05
+        errorMessage = nil
+        let clientRef = client
+
+        Task {
+            do {
+                let data = try await GitHubTracker.downloadBinary(from: binURL)
+                transferProgress = 0.25
+                let onProg: @Sendable (Double) -> Void = { [weak self = self] pct in
+                    Task { @MainActor in self?.transferProgress = 0.25 + pct * 0.75 }
+                }
+                try await Task.detached {
+                    try clientRef.uploadFile(dir: .apps, fatName: repo.targetFatName, data: data, onProgress: onProg)
+                }.value
+                if let idx = trackedRepos.firstIndex(where: { $0.id == repo.id }) {
+                    trackedRepos[idx].installedTag = repo.latestTag
+                    GitHubTracker.saveTracked(trackedRepos)
+                }
+                isBusy = false
+                transferLabel = ""
+                transferProgress = 0
+                statusMessage = "Updated \(repo.targetFatName)"
+                refreshAll()
+            } catch {
+                isBusy = false
+                transferLabel = ""
+                transferProgress = 0
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
