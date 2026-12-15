@@ -75,5 +75,16 @@
   "studio_vault_folder": "Sync Obsidian Folder",
   "studio_clear_all": "Wipe All Slots",
   "studio_clear_slot": "Clear",
-  "studio_language": "Language"
+  "studio_language": "Language",
+  "studio_tip_sync_time": "Sync the watch hardware RTC clock to your Mac time",
+  "studio_tip_return_omni": "Erase otadata (0xF000) to boot back into Omni OS from any running firmware without erasing cached slots",
+  "studio_tip_install_omni": "Flash the bundled Omni OS image (bootloader + 32 MB 14/6/5/5 MB layout) to the detected USB ESP32-S3",
+  "studio_tip_refresh": "Refresh live telemetry, SD files, and flash slot map",
+  "studio_tip_launch": "Flash (if needed) and boot this .bin firmware on the watch",
+  "studio_tip_delete": "Delete this file permanently from the microSD card",
+  "studio_tip_clear_slot": "Clear this cached flash slot record",
+  "studio_tip_clear_all": "Clear all cached flash slot records (does not delete SD files)",
+  "studio_tip_gh_remove": "Stop tracking this GitHub repository",
+  "studio_tip_gh_check": "Query GitHub Releases for newer .bin assets",
+  "studio_tip_sd_upload": "Upload .mp3, .bin, .md, or any file into the selected microSD folder"
 }

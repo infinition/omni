@@ -75,5 +75,16 @@
   "studio_vault_folder": "Synchroniser dossier Obsidian",
   "studio_clear_all": "Vider tous les slots",
   "studio_clear_slot": "Vider",
-  "studio_language": "Langue"
+  "studio_language": "Langue",
+  "studio_tip_sync_time": "Synchroniser l'horloge matérielle RTC de la montre avec l'heure du Mac",
+  "studio_tip_return_omni": "Effacer uniquement otadata (0xF000) pour revenir sur Omni OS depuis n'importe quel firmware sans perdre le cache",
+  "studio_tip_install_omni": "Flasher l'image Omni OS intégrée (bootloader + partitions 32 Mo 14/6/5/5 Mo) sur l'ESP32-S3 détecté en USB",
+  "studio_tip_refresh": "Actualiser la télémétrie, les fichiers SD et la carte des slots flash",
+  "studio_tip_launch": "Flasher (si nécessaire) et démarrer ce firmware .bin sur la montre",
+  "studio_tip_delete": "Supprimer définitivement ce fichier de la carte microSD",
+  "studio_tip_clear_slot": "Vider ce slot du cache flash",
+  "studio_tip_clear_all": "Vider tous les slots du cache flash (ne supprime pas les fichiers sur la SD)",
+  "studio_tip_gh_remove": "Ne plus suivre ce dépôt GitHub",
+  "studio_tip_gh_check": "Rechercher de nouvelles releases .bin sur GitHub",
+  "studio_tip_sd_upload": "Envoyer des .mp3, .bin, .md ou tout autre fichier dans le dossier microSD sélectionné"
 }

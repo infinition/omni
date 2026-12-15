@@ -124,6 +124,7 @@ struct OmniStudioView: View {
                     } label: {
                         Label(loc.t("studio_sync_time"), systemImage: "clock.arrow.circlepath")
                     }
+                    .help(loc.t("studio_tip_sync_time"))
                     .disabled(vm.connectedPort == nil || vm.isBusy)
 
                     Button {
@@ -131,6 +132,7 @@ struct OmniStudioView: View {
                     } label: {
                         Label(loc.t("studio_return_omni"), systemImage: "house.circle")
                     }
+                    .help(loc.t("studio_tip_return_omni"))
                     .disabled(vm.isBusy)
 
                     Button {
@@ -138,6 +140,7 @@ struct OmniStudioView: View {
                     } label: {
                         Label(loc.t("studio_install_omni"), systemImage: "arrow.down.circle.fill")
                     }
+                    .help(loc.t("studio_tip_install_omni"))
                     .disabled(vm.isBusy)
 
                     Button {
@@ -145,6 +148,7 @@ struct OmniStudioView: View {
                     } label: {
                         Label(loc.t("studio_refresh"), systemImage: "arrow.clockwise")
                     }
+                    .help(loc.t("studio_tip_refresh"))
                     .disabled(vm.isBusy)
                 }
             }
@@ -277,6 +281,7 @@ struct OmniStudioView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
+                            .help(loc.t("studio_tip_launch"))
                             .disabled(vm.isBusy)
 
                             Button(role: .destructive) {
@@ -285,6 +290,7 @@ struct OmniStudioView: View {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
+                            .help(loc.t("studio_tip_delete"))
                             .disabled(vm.isBusy)
                         }
                         .padding(12)
@@ -301,6 +307,7 @@ struct OmniStudioView: View {
                             Task { await vm.checkGitHubUpdates() }
                         }
                         .controlSize(.small)
+                        .help(loc.t("studio_tip_gh_check"))
                     }
 
                     HStack {
@@ -349,6 +356,7 @@ struct OmniStudioView: View {
                                 Image(systemName: "xmark.circle")
                             }
                             .buttonStyle(.borderless)
+                            .help(loc.t("studio_tip_gh_remove"))
                         }
                         .padding(12)
                         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
@@ -368,6 +376,7 @@ struct OmniStudioView: View {
                     Button(loc.t("studio_clear_all")) {
                         vm.clearSlot(0xFF)
                     }
+                    .help(loc.t("studio_tip_clear_all"))
                     .disabled(vm.connectedPort == nil || vm.isBusy)
                 }
 
@@ -411,6 +420,7 @@ struct OmniStudioView: View {
                                 vm.clearSlot(UInt8(s.slot))
                             }
                             .controlSize(.small)
+                            .help(loc.t("studio_tip_clear_slot"))
                             .disabled(vm.isBusy)
                         }
                     }
@@ -474,6 +484,7 @@ struct OmniStudioView: View {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.borderless)
+                        .help(loc.t("studio_tip_delete"))
                         .disabled(vm.isBusy)
                     }
                     .padding(12)
@@ -506,6 +517,7 @@ struct OmniStudioView: View {
                         pickFiles(types: [.item], dir: vm.selectedSdDir, rawToTargetDir: true)
                     }
                     .buttonStyle(.borderedProminent)
+                    .help(loc.t("studio_tip_sd_upload"))
                     .disabled(vm.connectedPort == nil || vm.isBusy)
                 }
 
@@ -554,6 +566,7 @@ struct OmniStudioView: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .help(loc.t("studio_tip_delete"))
                                 .disabled(vm.isBusy)
                             }
                         }
