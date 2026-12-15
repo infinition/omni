@@ -56,28 +56,27 @@ public final class OmniViewModel: ObservableObject {
             return
         }
         let clientRef = client
-        Task.detached { [weak self] in
+        let curDir = selectedSdDir
+        Task {
             do {
-                try clientRef.connect(port: target)
-                let info = try clientRef.fetchInfo()
-                let appList = try clientRef.listApps()
-                let noteList = try clientRef.listVault()
-                let curDir = await MainActor.run { self?.selectedSdDir ?? .mp3 }
-                let dirFiles = (try? clientRef.listDir(curDir)) ?? []
-                await MainActor.run {
-                    self?.connectedPort = target
-                    self?.telemetry = info
-                    self?.apps = appList
-                    self?.notes = noteList
-                    self?.sdFiles = dirFiles
-                    self?.errorMessage = nil
-                }
+                let (info, appList, noteList, dirFiles) = try await Task.detached {
+                    try clientRef.connect(port: target)
+                    let info = try clientRef.fetchInfo()
+                    let appList = try clientRef.listApps()
+                    let noteList = try clientRef.listVault()
+                    let dirFiles = (try? clientRef.listDir(curDir)) ?? []
+                    return (info, appList, noteList, dirFiles)
+                }.value
+                connectedPort = target
+                telemetry = info
+                apps = appList
+                notes = noteList
+                sdFiles = dirFiles
+                errorMessage = nil
             } catch {
-                clientRef.disconnect()
-                await MainActor.run {
-                    self?.connectedPort = nil
-                    self?.telemetry = nil
-                }
+                await Task.detached { clientRef.disconnect() }.value
+                connectedPort = nil
+                telemetry = nil
             }
         }
     }
@@ -88,25 +87,24 @@ public final class OmniViewModel: ObservableObject {
             return
         }
         let clientRef = client
-        Task.detached { [weak self] in
+        let curDir = selectedSdDir
+        Task {
             do {
-                let info = try clientRef.fetchInfo()
-                let appList = try clientRef.listApps()
-                let noteList = try clientRef.listVault()
-                let curDir = await MainActor.run { self?.selectedSdDir ?? .mp3 }
-                let dirFiles = (try? clientRef.listDir(curDir)) ?? []
-                await MainActor.run {
-                    self?.telemetry = info
-                    self?.apps = appList
-                    self?.notes = noteList
-                    self?.sdFiles = dirFiles
-                    self?.errorMessage = nil
-                }
+                let (info, appList, noteList, dirFiles) = try await Task.detached {
+                    let info = try clientRef.fetchInfo()
+                    let appList = try clientRef.listApps()
+                    let noteList = try clientRef.listVault()
+                    let dirFiles = (try? clientRef.listDir(curDir)) ?? []
+                    return (info, appList, noteList, dirFiles)
+                }.value
+                telemetry = info
+                apps = appList
+                notes = noteList
+                sdFiles = dirFiles
+                errorMessage = nil
             } catch {
-                await MainActor.run {
-                    self?.connectedPort = nil
-                    self?.telemetry = nil
-                }
+                connectedPort = nil
+                telemetry = nil
             }
         }
     }
@@ -128,17 +126,15 @@ public final class OmniViewModel: ObservableObject {
     public func syncClock() {
         guard connectedPort != nil, !isBusy else { return }
         let clientRef = client
-        Task.detached { [weak self] in
+        Task {
             do {
-                try clientRef.syncCurrentTime()
-                await MainActor.run {
-                    self?.statusMessage = "RTC synced"
-                    self?.errorMessage = nil
-                }
+                try await Task.detached {
+                    try clientRef.syncCurrentTime()
+                }.value
+                statusMessage = "RTC synced"
+                errorMessage = nil
             } catch {
-                await MainActor.run {
-                    self?.errorMessage = error.localizedDescription
-                }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -147,11 +143,11 @@ public final class OmniViewModel: ObservableObject {
         selectedSdDir = dir
         guard connectedPort != nil, !isBusy else { return }
         let clientRef = client
-        Task.detached { [weak self] in
-            let files = (try? clientRef.listDir(dir)) ?? []
-            await MainActor.run {
-                self?.sdFiles = files
-            }
+        Task {
+            let files = await Task.detached {
+                (try? clientRef.listDir(dir)) ?? []
+            }.value
+            sdFiles = files
         }
     }
 
@@ -222,12 +218,14 @@ public final class OmniViewModel: ObservableObject {
     public func deleteFile(dir: OmniDir, name: String) {
         guard connectedPort != nil, !isBusy else { return }
         let clientRef = client
-        Task.detached { [weak self] in
+        Task {
             do {
-                try clientRef.deleteFile(dir: dir, fatName: name)
-                await MainActor.run { self?.refreshAll() }
+                try await Task.detached {
+                    try clientRef.deleteFile(dir: dir, fatName: name)
+                }.value
+                refreshAll()
             } catch {
-                await MainActor.run { self?.errorMessage = error.localizedDescription }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -235,15 +233,15 @@ public final class OmniViewModel: ObservableObject {
     public func launchApp(index: Int) {
         guard connectedPort != nil, !isBusy else { return }
         let clientRef = client
-        Task.detached { [weak self] in
+        Task {
             do {
-                try clientRef.launchApp(index: index)
-                await MainActor.run {
-                    self?.statusMessage = "Launching..."
-                    self?.connectedPort = nil
-                }
+                try await Task.detached {
+                    try clientRef.launchApp(index: index)
+                }.value
+                statusMessage = "Launching..."
+                connectedPort = nil
             } catch {
-                await MainActor.run { self?.errorMessage = error.localizedDescription }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -251,12 +249,14 @@ public final class OmniViewModel: ObservableObject {
     public func clearSlot(_ slot: UInt8) {
         guard connectedPort != nil, !isBusy else { return }
         let clientRef = client
-        Task.detached { [weak self] in
+        Task {
             do {
-                try clientRef.clearSlot(slot)
-                await MainActor.run { self?.refreshAll() }
+                try await Task.detached {
+                    try clientRef.clearSlot(slot)
+                }.value
+                refreshAll()
             } catch {
-                await MainActor.run { self?.errorMessage = error.localizedDescription }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -271,46 +271,51 @@ public final class OmniViewModel: ObservableObject {
         client.disconnect()
         connectedPort = nil
 
-        Task.detached { [weak self] in
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
-            try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
+        Task {
+            let (ok, errMsg): (Bool, String?) = await Task.detached {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
+                try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
 
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            var env = ProcessInfo.processInfo.environment
-            let cargoBin = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".cargo/bin").path
-            env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
-            proc.environment = env
-            proc.arguments = ["espflash", "write-bin", "--port", port, "0xF000", tmp.path]
-            let pipe = Pipe()
-            proc.standardOutput = pipe
-            proc.standardError = pipe
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                var env = ProcessInfo.processInfo.environment
+                let cargoBin = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".cargo/bin").path
+                env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+                proc.environment = env
+                proc.arguments = ["espflash", "write-bin", "--port", port, "0xF000", tmp.path]
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
 
-            do {
-                try proc.run()
-                proc.waitUntilExit()
-                try? FileManager.default.removeItem(at: tmp)
-                let ok = proc.terminationStatus == 0
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                await MainActor.run {
-                    self?.isBusy = false
-                    self?.transferLabel = ""
-                    self?.transferProgress = 0
-                    if ok {
-                        self?.statusMessage = "Booted back to Omni OS"
-                        self?.errorMessage = nil
-                        self?.scanAndConnect()
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    try? FileManager.default.removeItem(at: tmp)
+                    if proc.terminationStatus == 0 {
+                        return (true, nil)
                     } else {
                         let msg = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "espflash failed"
-                        self?.errorMessage = msg
+                        return (false, msg)
                     }
+                } catch {
+                    try? FileManager.default.removeItem(at: tmp)
+                    return (false, error.localizedDescription)
                 }
-            } catch {
-                await MainActor.run {
-                    self?.isBusy = false
-                    self?.errorMessage = error.localizedDescription
-                }
+            }.value
+
+            if ok {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+            }
+            isBusy = false
+            transferLabel = ""
+            transferProgress = 0
+            if ok {
+                statusMessage = "Booted back to Omni OS"
+                errorMessage = nil
+                scanAndConnect()
+            } else {
+                errorMessage = errMsg ?? "espflash failed"
             }
         }
     }
@@ -345,55 +350,58 @@ public final class OmniViewModel: ObservableObject {
         client.disconnect()
         connectedPort = nil
 
-        Task.detached { [weak self] in
-            var env = ProcessInfo.processInfo.environment
-            let cargoBin = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".cargo/bin").path
-            env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
-
-            func runEspflash(_ args: [String]) -> (Bool, String) {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                proc.environment = env
-                proc.arguments = ["espflash"] + args
-                let pipe = Pipe()
-                proc.standardOutput = pipe
-                proc.standardError = pipe
-                do {
-                    try proc.run()
-                    proc.waitUntilExit()
-                    let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    return (proc.terminationStatus == 0, out)
-                } catch {
-                    return (false, error.localizedDescription)
-                }
-            }
-
-            let (ok1, out1) = runEspflash(["write-bin", "--port", port, "0x0", imgURL.path])
-            await MainActor.run { self?.transferProgress = 0.80 }
+        Task {
+            let (ok1, out1) = await Task.detached {
+                Self.runEspflash(["write-bin", "--port", port, "0x0", imgURL.path])
+            }.value
+            transferProgress = 0.80
 
             var ok2 = false
             var out2 = ""
             if ok1 {
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
-                try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
-                (ok2, out2) = runEspflash(["write-bin", "--port", port, "0xF000", tmp.path])
-                try? FileManager.default.removeItem(at: tmp)
+                (ok2, out2) = await Task.detached {
+                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
+                    try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
+                    let res = Self.runEspflash(["write-bin", "--port", port, "0xF000", tmp.path])
+                    try? FileManager.default.removeItem(at: tmp)
+                    return res
+                }.value
             }
 
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                self?.isBusy = false
-                self?.transferLabel = ""
-                self?.transferProgress = 0
-                if ok1 && ok2 {
-                    self?.statusMessage = "Omni OS installed cleanly"
-                    self?.errorMessage = nil
-                    self?.scanAndConnect()
-                } else {
-                    self?.errorMessage = ok1 ? out2 : out1
-                }
+            isBusy = false
+            transferLabel = ""
+            transferProgress = 0
+            if ok1 && ok2 {
+                statusMessage = "Omni OS installed cleanly"
+                errorMessage = nil
+                scanAndConnect()
+            } else {
+                errorMessage = ok1 ? out2 : out1
             }
+        }
+    }
+
+    nonisolated private static func runEspflash(_ args: [String]) -> (Bool, String) {
+        var env = ProcessInfo.processInfo.environment
+        let cargoBin = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cargo/bin").path
+        env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.environment = env
+        proc.arguments = ["espflash"] + args
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return (proc.terminationStatus == 0, out)
+        } catch {
+            return (false, error.localizedDescription)
         }
     }
 
