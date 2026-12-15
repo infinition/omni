@@ -5,4 +5,5 @@ dist/
 *.zip
 *.bin
 !bootloader/omni_bootloader_esp32s3.bin
+!firmware/prebuilt/omni_os_merged_esp32s3.bin
 .DS_Store

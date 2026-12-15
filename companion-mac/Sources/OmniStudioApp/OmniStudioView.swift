@@ -134,6 +134,13 @@ struct OmniStudioView: View {
                     .disabled(vm.isBusy)
 
                     Button {
+                        vm.installOmniFirmware()
+                    } label: {
+                        Label(loc.t("studio_install_omni"), systemImage: "arrow.down.circle.fill")
+                    }
+                    .disabled(vm.isBusy)
+
+                    Button {
                         vm.refreshAll()
                     } label: {
                         Label(loc.t("studio_refresh"), systemImage: "arrow.clockwise")
@@ -378,15 +385,22 @@ struct OmniStudioView: View {
                 .background(Color.cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
 
                 ForEach(vm.telemetry?.slots ?? []) { s in
+                    let capMb = s.cap_mb ?? 4
+                    let capBytes = Double(capMb * 1024 * 1024)
                     HStack(spacing: 12) {
-                        Text("OTA \(s.slot)")
-                            .font(.caption.bold().monospaced())
-                            .frame(width: 54, alignment: .leading)
-                            .foregroundStyle(s.occupied ? .green : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("OTA \(s.slot)")
+                                .font(.caption.bold().monospaced())
+                                .foregroundStyle(s.occupied ? .green : .secondary)
+                            Text("\(capMb) MB")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 58, alignment: .leading)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(s.occupied ? s.name : loc.t("status_empty"))
                                 .font(.body.weight(.medium))
-                            ProgressView(value: Double(s.size), total: Double(4 * 1024 * 1024))
+                            ProgressView(value: min(Double(s.size), capBytes), total: capBytes)
                                 .tint(s.occupied ? .green : .gray)
                         }
                         if s.occupied {

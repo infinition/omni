@@ -37,9 +37,13 @@ echo "Packaging ${DIST_APP}..."
 rm -rf "$DIST_APP"
 mkdir -p "$DIST_APP/Contents/MacOS"
 mkdir -p "$DIST_APP/Contents/Resources/locales"
+mkdir -p "$DIST_APP/Contents/Resources/firmware"
 
 cp "$BIN_PATH" "$DIST_APP/Contents/MacOS/${APP_NAME}"
 cp "$REPO_ROOT/locales/"*.json "$DIST_APP/Contents/Resources/locales/"
+if [ -f "$REPO_ROOT/firmware/prebuilt/omni_os_merged_esp32s3.bin" ]; then
+    cp "$REPO_ROOT/firmware/prebuilt/omni_os_merged_esp32s3.bin" "$DIST_APP/Contents/Resources/firmware/"
+fi
 cp "$DIST_DIR/AppIcon.icns" "$DIST_APP/Contents/Resources/AppIcon.icns"
 
 cat > "$DIST_APP/Contents/Info.plist" <<EOF

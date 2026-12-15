@@ -9,6 +9,7 @@ public struct SlotInfo: Codable, Identifiable, Equatable, Sendable {
     public let name: String
     public let size: Int
     public let crc: String
+    public let cap_mb: Int?
 }
 
 public struct OmniTelemetry: Codable, Equatable, Sendable {

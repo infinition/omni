@@ -315,6 +315,88 @@ public final class OmniViewModel: ObservableObject {
         }
     }
 
+    /// 1-click full flash/restore of Omni OS (custom ONCE/DONE rollback bootloader +
+    /// 32 MB 14/6/5/5 MB partition table + Omni OS factory image) onto any auto-detected
+    /// ESP32-S3 USB port, even if the board was wiped or runs a third-party firmware.
+    public func installOmniFirmware() {
+        let ports = OmniUsbClient.discoverPorts()
+        guard let port = connectedPort ?? ports.first else {
+            errorMessage = "No ESP32-S3 USB port detected (/dev/cu.usbmodem*)"
+            return
+        }
+
+        let candidates: [URL] = [
+            Bundle.main.resourceURL?.appendingPathComponent("firmware/omni_os_merged_esp32s3.bin"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("firmware/prebuilt/omni_os_merged_esp32s3.bin"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("../firmware/prebuilt/omni_os_merged_esp32s3.bin"),
+        ].compactMap { $0 }
+
+        guard let imgURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            errorMessage = "Bundled omni_os_merged_esp32s3.bin not found"
+            return
+        }
+
+        isBusy = true
+        transferLabel = "Flashing Omni OS -> \(port)"
+        transferProgress = 0.25
+        errorMessage = nil
+        client.disconnect()
+        connectedPort = nil
+
+        Task.detached { [weak self] in
+            var env = ProcessInfo.processInfo.environment
+            let cargoBin = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".cargo/bin").path
+            env["PATH"] = "\(cargoBin):/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+
+            func runEspflash(_ args: [String]) -> (Bool, String) {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                proc.environment = env
+                proc.arguments = ["espflash"] + args
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    return (proc.terminationStatus == 0, out)
+                } catch {
+                    return (false, error.localizedDescription)
+                }
+            }
+
+            let (ok1, out1) = runEspflash(["write-bin", "--port", port, "0x0", imgURL.path])
+            await MainActor.run { self?.transferProgress = 0.80 }
+
+            var ok2 = false
+            var out2 = ""
+            if ok1 {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_ota.bin")
+                try? Data(repeating: 0xFF, count: 8192).write(to: tmp)
+                (ok2, out2) = runEspflash(["write-bin", "--port", port, "0xF000", tmp.path])
+                try? FileManager.default.removeItem(at: tmp)
+            }
+
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                self?.isBusy = false
+                self?.transferLabel = ""
+                self?.transferProgress = 0
+                if ok1 && ok2 {
+                    self?.statusMessage = "Omni OS installed cleanly"
+                    self?.errorMessage = nil
+                    self?.scanAndConnect()
+                } else {
+                    self?.errorMessage = ok1 ? out2 : out1
+                }
+            }
+        }
+    }
+
     // === GitHub Releases Tracker (Folio-style 1-click firmware updates) ===
 
     public func addGitHubRepo(_ rawInput: String) {

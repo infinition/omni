@@ -280,18 +280,20 @@ impl UsbStudio {
                         slots_json.push(',');
                     }
                     let s = &fm.meta.slots[i];
+                    let cap_mb = fm.slot_size(i) / (1024 * 1024);
                     if s.occupied {
                         slots_json.push_str(&format!(
-                            "{{\"slot\":{},\"occupied\":true,\"name\":\"{}\",\"size\":{},\"crc\":\"{:08X}\"}}",
+                            "{{\"slot\":{},\"occupied\":true,\"name\":\"{}\",\"size\":{},\"crc\":\"{:08X}\",\"cap_mb\":{}}}",
                             i,
                             s.name_str(),
                             s.app_size,
-                            s.fingerprint
+                            s.fingerprint,
+                            cap_mb
                         ));
                     } else {
                         slots_json.push_str(&format!(
-                            "{{\"slot\":{},\"occupied\":false,\"name\":\"\",\"size\":0,\"crc\":\"\"}}",
-                            i
+                            "{{\"slot\":{},\"occupied\":false,\"name\":\"\",\"size\":0,\"crc\":\"\",\"cap_mb\":{}}}",
+                            i, cap_mb
                         ));
                     }
                 }

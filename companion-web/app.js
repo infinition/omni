@@ -303,7 +303,8 @@
       title.textContent = `ota_${s.slot}: ${s.occupied ? s.name : t("empty")}`;
       const meta = document.createElement("span");
       meta.className = "slot-meta";
-      meta.textContent = s.occupied ? `${Math.round(s.size / 1024)} KB | ${s.crc}` : "4 MB";
+      const capLabel = `${s.cap_mb || 4} MB`;
+      meta.textContent = s.occupied ? `${Math.round(s.size / 1024)} KB / ${capLabel} | ${s.crc}` : capLabel;
       tile.append(title, meta);
       if (s.occupied) {
         const clr = document.createElement("button");
@@ -605,7 +606,7 @@
         const resp = await fetch(`https://api.github.com/repos/${r.slug}/releases/latest`);
         if (!resp.ok) continue;
         const data = await resp.json();
-        const bin = (data.assets || []).find((a) => a.name.toLowerCase().endsWith(".bin") && a.size < 4 * 1024 * 1024);
+        const bin = (data.assets || []).find((a) => a.name.toLowerCase().endsWith(".bin") && a.size < 14 * 1024 * 1024);
         r.tag = data.tag_name || null;
         r.binUrl = bin ? bin.browser_download_url : null;
         r.size = bin ? bin.size : 0;

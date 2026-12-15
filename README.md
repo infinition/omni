@@ -42,8 +42,23 @@ Switching between firmwares on an ESP32-S3 watch normally requires plugging into
 Omni is designed to run alongside my other Rust projects targeting the same **Waveshare ESP32-S3-Touch-AMOLED-2.06** hardware:
 
 - [**`infinition/waveshare-watch-rs`**](https://github.com/infinition/waveshare-watch-rs): full-featured 100% Rust `no_std` smartwatch firmware (WiFi/BLE, NTP, SD MP3 player, 4-mode T9 keyboard, Smart Home HTTP, 5 mini-games). Pre-configured out of the box in Omni Studio's **GitHub Releases** tracker for one-click install and updates onto the watch microSD card, then ~0.3 s cached launch from Omni's App Deck.
+
+<div align="center">
+<a href="https://github.com/infinition/waveshare-watch-rs"><img src="https://raw.githubusercontent.com/infinition/waveshare-watch-rs/main/docs/screenshots/watchface.png" alt="waveshare-watch-rs watchface" width="145"></a>
+<a href="https://github.com/infinition/waveshare-watch-rs"><img src="https://raw.githubusercontent.com/infinition/waveshare-watch-rs/main/docs/screenshots/control_center.png" alt="waveshare-watch-rs Control Center" width="145"></a>
+<a href="https://github.com/infinition/waveshare-watch-rs"><img src="https://raw.githubusercontent.com/infinition/waveshare-watch-rs/main/docs/screenshots/mp3_player.png" alt="waveshare-watch-rs MP3 Player" width="145"></a>
+<a href="https://github.com/infinition/waveshare-watch-rs"><img src="https://raw.githubusercontent.com/infinition/waveshare-watch-rs/main/docs/screenshots/game_2048.png" alt="waveshare-watch-rs 2048" width="145"></a>
+</div>
+
 - [**`infinition/orbis`**](https://github.com/infinition/orbis): local macOS voice assistant (wake word, SpeechAnalyzer, MLX Gemma, TTS) with an optional Rust ESP32-S3 desk companion firmware (`companion/`) for the exact same Waveshare 2.06" board. Export its compiled binary (`espflash save-image --chip esp32s3 ... ORBIS.bin`), drop it into Omni Studio, and switch between your voice desk companion, smartwatch, and Obsidian reader on a single device.
-- **Compatible third-party `.bin` firmwares**: Omni automatically detects both app-only and merged ESP32-S3 binaries, including [`robin3951/waveshare_amoled_smartwatch`](https://github.com/robin3951/waveshare_amoled_smartwatch) (Chronos BLE smartwatch) and Waveshare's official `ESP-Brookesia` / `LVGL v9` demos from [`waveshareteam/ESP32-S3-Touch-AMOLED-2.06`](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06/releases).
+
+<div align="center">
+<a href="https://github.com/infinition/orbis"><img src="https://raw.githubusercontent.com/infinition/orbis/main/docs/screenshots/companion-fb-active.png" alt="Orbis ESP32 active listening" width="150"></a>
+<a href="https://github.com/infinition/orbis"><img src="https://raw.githubusercontent.com/infinition/orbis/main/docs/screenshots/companion-fb-speaking.png" alt="Orbis ESP32 speaking" width="150"></a>
+<a href="https://github.com/infinition/orbis"><img src="https://raw.githubusercontent.com/infinition/orbis/main/docs/screenshots/companion-fb-sleep.png" alt="Orbis ESP32 sleeping" width="150"></a>
+</div>
+
+- **Compatible third-party `.bin` firmwares**: Omni automatically detects both app-only and merged ESP32-S3 binaries up to **14 MB**, including [`robin3951/waveshare_amoled_smartwatch`](https://github.com/robin3951/waveshare_amoled_smartwatch), `OLEDS3Watch`, `Essentia`, and Waveshare's official `ESP-Brookesia` / `LVGL v9` demos from [`waveshareteam/ESP32-S3-Touch-AMOLED-2.06`](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06/releases).
 
 <div align="center">
 <img src="docs/screenshots/omni_studio_apps.png" alt="Omni Studio for macOS" width="760">
@@ -53,14 +68,14 @@ Omni is designed to run alongside my other Rust projects targeting the same **Wa
 
 ### Features
 
-- **32 MB 6-Slot LRU Instant-Boot Cache**: Omni OS lives in the 1.875 MB `factory` partition (~229 KB compiled, ~206 ms cold boot, zero WiFi/BLE radio compiled in). Six 4 MB OTA slots (`ota_0` to `ota_5`, 24 MB total) cache your most frequently launched `.bin` apps. First launch streams from microSD in 4 KB chunks; subsequent launches verify the CRC32 fingerprint and boot in **~0.3 s** with zero flash writes to the app slot.
+- **32 MB Tiered Instant-Boot Cache (14 MB / 6 MB / 5 MB / 5 MB)**: Omni OS lives in the 1.875 MB `factory` partition (~232 KB compiled, ~206 ms cold boot, zero WiFi/BLE radio compiled in). Four tiered OTA slots (**14 MB Mega Slot** + **6 MB Large Slot** + **2 x 5 MB Standard Slots**, 30 MB total) use a smart best-fit LRU allocator so standard apps sit in the 5-6 MB slots while giant firmwares up to **14 MB** fit cleanly into `ota_0`. First launch streams from microSD in 4 KB chunks; subsequent launches verify the CRC32 fingerprint and boot in **~0.3 s** with zero flash writes to the app slot.
 - **Auto-Detection of App-Only and Merged `.bin` Images**: Validates ESP32-S3 headers (`0xE9`, `chip_id == 9`) and parses embedded partition tables at `0x8000` to extract the app payload from merged firmware binaries automatically.
-- **Unbrickable Zero-USB Return to Omni**: Custom 22 KB ESP-IDF v5.4.1 second-stage bootloader ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` and a `PWR` (`GPIO10`) hardware safety hook. Works with **any unmodified third-party `.bin`**.
+- **Unbrickable Zero-USB Return to Omni (`ONCE -> DONE -> factory`)**: Custom 22 KB ESP-IDF v5.4.1 second-stage bootloader ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) with a universal `ONCE -> DONE` one-shot token in `otadata` plus a `PWR` (`GPIO10`) 1.2 s hardware safety hook. Returns automatically to Omni OS on reboot for **any unmodified third-party `.bin`**, even ESP-IDF apps that explicitly call `esp_ota_mark_app_valid_cancel_rollback()`.
 - **Minimalist Watch with 3 Switchable Faces + AOD**: **Solaris** (digital), **Chrono** (60 FPS analog dial), and **Studio** (maker complications), with true-black AMOLED Always-On Display and hardware ESP32-S3 Light Sleep on battery with 2 s USB hot-plug wake.
 - **Built-In Obsidian Markdown Vault Reader**: Reads `.md` notes directly from `/VAULT/` on the microSD card with 60 FPS kinetic scrolling and native rendering for `# H1`, `## H2`, checklists (`[x]` / `[ ]`), bullet lists, blockquotes, and `[[wikilinks]]`.
 - **iOS-Style Pull-Down Control Center**: Swipe down from the top edge for CPU clock (`80 / 160 / 240 MHz`), Silent Mode, watchface switcher, live `EN / FR` language toggle, 1:1 volume and AMOLED brightness sliders, cache wipe, sleep, and reboot.
 - **Cross-Platform Companion Apps**:
-  - **Omni Studio (macOS 14+ native SwiftUI, `companion-mac/`)**: live telemetry, ~180 KB/s USB-Serial-JTAG transfers (16 MHz SD SPI3 + dedicated zero-stall upload loop, zero timeouts), live zero-reboot app/note list refresh on the watch, drag-and-drop `.bin` / `.png` (auto-converted to 48x48 RGB565 `.ICO`) / `.md` folders, full **SD Card Files** browser (`/MP3`, `/APPS`, `/VAULT`, `/`) to upload or delete `.mp3` tracks and arbitrary files, RTC clock sync, 6-slot manager, GitHub Releases tracker (inspired by [`infinition/folio`](https://github.com/infinition/folio)), and one-click USB **Return to Omni** recovery.
+  - **Omni Studio (macOS 14+ native SwiftUI, `companion-mac/`)**: live telemetry, ~180 KB/s USB-Serial-JTAG transfers (16 MHz SD SPI3 + dedicated zero-stall upload loop, zero timeouts), live zero-reboot app/note list refresh on the watch, drag-and-drop `.bin` / `.png` (auto-converted to 48x48 RGB565 `.ICO`) / `.md` folders, full **SD Card Files** browser (`/MP3`, `/APPS`, `/VAULT`, `/`) to upload or delete `.mp3` tracks and arbitrary files, RTC clock sync, tiered slot manager, GitHub Releases tracker (inspired by [`infinition/folio`](https://github.com/infinition/folio)), one-click **Return to Omni** recovery, and one-click **Flash Omni OS** (bundles the prebuilt 355 KB `omni_os_merged_esp32s3.bin` to install or restore Omni on any detected USB ESP32-S3 with zero Rust setup).
   - **Omni Web Studio (Windows, Linux & macOS, `companion-web/`)**: zero-install Web Serial client (Chrome, Edge, Brave) speaking the exact same `OMNI` binary protocol for telemetry, `.bin` / `.png` / `.md` uploads, **SD Card Files** browser (`/MP3`, `/APPS`, `/VAULT`, `/`), RTC sync, GitHub Releases installs, and live ESP32-S3 PNG screenshot capture.
 
 <div align="center">
@@ -87,9 +102,11 @@ Target board: **Waveshare ESP32-S3-Touch-AMOLED-2.06** (ESP32-S3R8, 32 MB flash,
 | `otadata` | data | `0x00F000` | 8 KB | Active boot slot selector (erasing returns to `factory`) |
 | `phy_init` | data | `0x011000` | 4 KB | RF calibration data |
 | `omni_meta` | data | `0x012000` | 56 KB | Persistent LRU slot index, CRC32 fingerprints, user preferences |
-| `factory` | app | `0x020000` | 1.875 MB | Omni OS launcher firmware (~229 KB used) |
-| `ota_0` .. `ota_5` | app | `0x200000` | 6 x 4 MB | 24 MB multi-firmware instant-boot cache |
-| `storage` | data | `0x1A00000` | 6 MB | Reserved internal storage |
+| `factory` | app | `0x020000` | 1.875 MB | Omni OS launcher firmware (~232 KB used) |
+| `ota_0` | app | `0x200000` | 14 MB | Mega Slot for large firmwares (ESP-Brookesia, OLEDS3Watch, Essentia) |
+| `ota_1` | app | `0x1000000` | 6 MB | Large Slot |
+| `ota_2` | app | `0x1600000` | 5 MB | Standard Slot |
+| `ota_3` | app | `0x1B00000` | 5 MB | Standard Slot |
 
 ### Power & Flash Endurance
 
@@ -164,14 +181,14 @@ Omni fonctionne en synergie directe avec mes autres projets Rust développés po
 
 ### Fonctionnalités
 
-- **Cache Flash LRU 6 slots (32 Mo)** : Omni OS réside dans la partition `factory` de 1,875 Mo (~229 Ko compilé, boot à froid en ~206 ms, zéro radio WiFi/BLE). Six slots OTA de 4 Mo (`ota_0` à `ota_5`, 24 Mo au total) mettent en cache vos `.bin` les plus utilisés. Le premier lancement écrit en streaming par blocs de 4 Ko depuis la microSD ; les suivants vérifient le CRC32 et démarrent en **~0,3 s** sans écrire sur le slot applicatif.
+- **Cache Flash hiérarchisé 32 Mo (14 Mo / 6 Mo / 5 Mo / 5 Mo)** : Omni OS réside dans la partition `factory` de 1,875 Mo (~232 Ko compilé, boot à froid en ~206 ms, zéro radio WiFi/BLE). Quatre slots OTA (**14 Mo Mega Slot** + **6 Mo** + **2 x 5 Mo**, soit 30 Mo exploités à 100 %) utilisent un allocateur LRU best-fit : les apps classiques occupent les slots 5-6 Mo et les gros firmwares jusqu'à **14 Mo** (`OLEDS3Watch`, `Essentia`, `ESP-Brookesia`) tiennent dans `ota_0`. Les lancements suivants démarrent en **~0,3 s** sans écrire sur le slot applicatif.
 - **Détection automatique des `.bin` app-only et fusionnés** : valide les en-têtes ESP32-S3 (`0xE9`, `chip_id == 9`) et lit les tables de partitions à `0x8000` pour extraire l'application des images fusionnées.
-- **Retour sur Omni autonome sans câble USB** : bootloader ESP-IDF v5.4.1 personnalisé de 22 Ko ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) avec `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` et filet de sécurité matériel sur `PWR` (`GPIO10`). Compatible avec **n'importe quel `.bin` tiers non modifié**.
+- **Retour sur Omni autonome garanti (`ONCE -> DONE -> factory`)** : bootloader ESP-IDF v5.4.1 personnalisé de 22 Ko ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) combinant un jeton one-shot `ONCE -> DONE` dans `otadata` et un filet matériel sur `PWR` (`GPIO10`, 1,2 s). Revient automatiquement sur Omni OS au redémarrage pour **n'importe quel `.bin` tiers**, même ceux qui appellent `esp_ota_mark_app_valid_cancel_rollback()`.
 - **Montre minimaliste avec 3 cadrans + AOD** : **Solaris** (numérique), **Chrono** (analogique 60 FPS) et **Studio** (complications maker), avec Always-On Display noir pur AMOLED et Light Sleep matériel sur batterie avec détection USB à chaud en 2 s.
 - **Lecteur Obsidian Markdown intégré** : lit les notes `.md` directement depuis `/VAULT/` sur la microSD avec défilement cinétique 60 FPS et rendu natif des titres (`#`, `##`), cases à cocher (`[x]` / `[ ]`), puces, citations et `[[wikilinks]]`.
 - **Centre de contrôle déroulant style iOS** : fréquence CPU (`80 / 160 / 240 MHz`), mode Silence, cadran, bascule `FR / EN` à chaud, volume, luminosité AMOLED, vidage du cache, veille et redémarrage.
 - **Compagnons multiplateformes** :
-  - **Omni Studio (macOS 14+ SwiftUI natif, `companion-mac/`)** : télémétrie en direct, transferts USB-Serial-JTAG à ~180 Ko/s (SD SPI3 à 16 MHz + boucle d'upload dédiée sans timeout), rafraîchissement instantané des apps et notes sans redémarrer la montre, glisser-déposer `.bin` / `.png` (conversion auto en `.ICO` RGB565 48x48) / dossiers `.md`, gestionnaire complet **Fichiers carte SD** (`/MP3`, `/APPS`, `/VAULT`, `/`) pour envoyer ou supprimer des `.mp3` et fichiers quelconques, synchro RTC, gestionnaire des 6 slots, suivi GitHub Releases (inspiré de [`infinition/folio`](https://github.com/infinition/folio)) et récupération USB **Retour sur Omni**.
+  - **Omni Studio (macOS 14+ SwiftUI natif, `companion-mac/`)** : télémétrie en direct, transferts USB-Serial-JTAG à ~180 Ko/s (SD SPI3 à 16 MHz + boucle d'upload dédiée sans timeout), rafraîchissement instantané des apps et notes sans redémarrer la montre, glisser-déposer `.bin` / `.png` (conversion auto en `.ICO` RGB565 48x48) / dossiers `.md`, gestionnaire complet **Fichiers carte SD** (`/MP3`, `/APPS`, `/VAULT`, `/`) pour envoyer ou supprimer des `.mp3` et fichiers quelconques, synchro RTC, gestionnaire de slots, suivi GitHub Releases (inspiré de [`infinition/folio`](https://github.com/infinition/folio)), bouton **Retour vers Omni** et bouton **Flasher Omni OS** en un clic (embarque `omni_os_merged_esp32s3.bin` pour installer ou restaurer Omni sans compiler Rust).
   - **Omni Web Studio (Windows, Linux et macOS, `companion-web/`)** : client Web Serial sans installation (Chrome, Edge, Brave) utilisant exactement le même protocole binaire `OMNI` pour la télémétrie, l'envoi de `.bin` / `.png` / `.md`, le gestionnaire **Fichiers carte SD** (`/MP3`, `/APPS`, `/VAULT`, `/`), la synchro RTC, les releases GitHub et les captures d'écran PNG directes de l'ESP32-S3.
 
 ### Revenir sur Omni OS depuis n'importe quel `.bin` (sans câble USB)

@@ -1,17 +1,17 @@
-# Omni 32 MB Multi-Slot ESP32-S3 Partition Table
-# factory (0x20000): Omni OS (1.875 MB)
-# ota_0..ota_5: Six 4 MB app slots (24 MB total) for LRU-cached .bin firmwares
-# omni_meta: Persistent slot cache index and user settings (56 KB)
-# Name,      Type, SubType, Offset,    Size,      Flags
-nvs,         data, nvs,     0x9000,    0x6000,
-otadata,     data, ota,     0xF000,    0x2000,
-phy_init,    data, phy,     0x11000,   0x1000,
-omni_meta,   data, undefined, 0x12000,   0xE000,
-factory,     app,  factory, 0x20000,   0x1E0000,
-ota_0,       app,  ota_0,   0x200000,  0x400000,
-ota_1,       app,  ota_1,   0x600000,  0x400000,
-ota_2,       app,  ota_2,   0xA00000,  0x400000,
-ota_3,       app,  ota_3,   0xE00000,  0x400000,
-ota_4,       app,  ota_4,   0x1200000, 0x400000,
-ota_5,       app,  ota_5,   0x1600000, 0x400000,
-storage,     data, fat,     0x1A00000, 0x600000,
+# Omni 32 MB Tiered Multi-Slot Partition Table (Waveshare ESP32-S3-Touch-AMOLED-2.06)
+# - factory: 1.875 MB (Omni OS launcher, ~232 KB used)
+# - ota_0:   14 MB Mega Slot (large firmwares like ESP-Brookesia, OLEDS3Watch, Essentia)
+# - ota_1:    6 MB Large Slot
+# - ota_2:    5 MB Standard Slot
+# - ota_3:    5 MB Standard Slot
+# Total: 32.00 MB (zero wasted flash)
+# Name,   Type, SubType,   Offset,    Size,     Flags
+nvs,      data, nvs,       0x9000,    0x6000,
+otadata,  data, ota,       0xF000,    0x2000,
+phy_init, data, phy,       0x11000,   0x1000,
+omni_meta,data, undefined, 0x12000,   0xE000,
+factory,  app,  factory,   0x20000,   0x1E0000,
+ota_0,    app,  ota_0,     0x200000,  0xE00000,
+ota_1,    app,  ota_1,     0x1000000, 0x600000,
+ota_2,    app,  ota_2,     0x1600000, 0x500000,
+ota_3,    app,  ota_3,     0x1B00000, 0x500000,

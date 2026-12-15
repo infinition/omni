@@ -17,7 +17,7 @@ use esp_storage::FlashStorage;
 use crate::peripherals::sdcard::OmniSd;
 
 pub const NUM_SLOTS: usize = 6;
-pub const MAX_APP_BYTES: u32 = 4 * 1024 * 1024; // 4 MB per OTA slot
+pub const MAX_APP_BYTES: u32 = 14 * 1024 * 1024; // Up to 14 MB (Mega Slot ota_0)
 const META_MAGIC: u32 = 0x4F4D_4E31; // "OMN1"
 const META_FLASH_FALLBACK: u32 = 0x12000;
 const ESP_IMAGE_MAGIC: u8 = 0xE9;
@@ -295,6 +295,42 @@ impl FlashManager {
         self.ota_count
     }
 
+    pub fn slot_size(&self, slot: usize) -> u32 {
+        if slot < self.ota_count {
+            self.ota_sizes[slot]
+        } else {
+            0
+        }
+    }
+
+    /// Smart best-fit LRU allocator for tiered slots (e.g. 14 MB / 6 MB / 5 MB / 5 MB):
+    /// 1. Smallest unoccupied slot with capacity >= app_size (keeps 14 MB Mega Slot free for big apps)
+    /// 2. Otherwise least-recently-used slot with capacity >= app_size.
+    fn pick_slot_for_size(&self, app_size: u32) -> Option<usize> {
+        let mut best_free: Option<(usize, u32)> = None;
+        for i in 0..self.ota_count {
+            let cap = self.ota_sizes[i];
+            if cap >= app_size && !self.meta.slots[i].occupied {
+                if best_free.map_or(true, |(_, bc)| cap < bc) {
+                    best_free = Some((i, cap));
+                }
+            }
+        }
+        if let Some((idx, _)) = best_free {
+            return Some(idx);
+        }
+        let mut best_lru: Option<(usize, u32)> = None;
+        for i in 0..self.ota_count {
+            if self.ota_sizes[i] >= app_size {
+                let lu = self.meta.slots[i].last_used;
+                if best_lru.map_or(true, |(_, blu)| lu < blu) {
+                    best_lru = Some((i, lu));
+                }
+            }
+        }
+        best_lru.map(|(idx, _)| idx)
+    }
+
     pub fn save_meta(&mut self) {
         let mut raw = [0u8; 512];
         self.meta.serialize(&mut raw);
@@ -334,8 +370,10 @@ impl FlashManager {
             .map_err(|_| FlashError::FlashWriteError)?;
 
         // Construct exact ESP-IDF esp_ota_select_entry_t (32 bytes):
-        //   [0..4]   ota_seq   = (slot + 1) -> (ota_seq - 1) % ota_count == slot (valid for all 6 slots)
-        //   [4..24]  seq_label = 0xFF
+        //   [0..4]   ota_seq   = (slot + 1) -> (ota_seq - 1) % ota_count == slot
+        //   [4..8]   seq_label = b"ONCE" (Omni bootloader flips ONCE -> DONE on boot 1,
+        //                        then erases otadata on boot 2 -> guaranteed return to Omni OS
+        //                        even if the app calls esp_ota_mark_app_valid_cancel_rollback!)
         //   [24..28] ota_state = 0x0000_0000 (ESP_OTA_IMG_NEW)
         //   [28..32] crc       = esp_rom_crc32_le(u32::MAX, &ota_seq.to_le_bytes())
         let ota_seq: u32 = (slot as u32) + 1;
@@ -344,6 +382,7 @@ impl FlashManager {
 
         let mut entry = [0xFFu8; 32];
         entry[0..4].copy_from_slice(&seq_bytes);
+        entry[4..8].copy_from_slice(b"ONCE");
         entry[24..28].copy_from_slice(&0u32.to_le_bytes()); // ESP_OTA_IMG_NEW
         entry[28..32].copy_from_slice(&crc.to_le_bytes());
 
@@ -465,18 +504,23 @@ impl FlashManager {
         }
         fp ^= 0xFFFF_FFFF;
 
-        // Instant boot if already cached in one of the 6 OTA slots!
+        // Instant boot if already cached in a valid OTA slot!
         if let Some(slot) = self.meta.find_by_fingerprint(app_size, fp) {
-            sd.close_open();
-            self.meta.use_counter = self.meta.use_counter.wrapping_add(1);
-            self.meta.slots[slot].last_used = self.meta.use_counter;
-            self.save_meta();
-            on_progress(FlashStage::Booting, 100);
-            return self.boot_slot(slot);
+            if slot < self.ota_count && self.ota_sizes[slot] >= app_size {
+                sd.close_open();
+                self.meta.use_counter = self.meta.use_counter.wrapping_add(1);
+                self.meta.slots[slot].last_used = self.meta.use_counter;
+                self.save_meta();
+                on_progress(FlashStage::Booting, 100);
+                return self.boot_slot(slot);
+            }
         }
 
-        // Otherwise flash into LRU slot in 4 KB aligned chunks
-        let slot = self.meta.pick_lru_slot().min(self.ota_count - 1);
+        // Otherwise flash into best-fit LRU slot in 4 KB aligned chunks
+        let Some(slot) = self.pick_slot_for_size(app_size) else {
+            sd.close_open();
+            return Err(FlashError::TooLarge);
+        };
         let dst_base = self.ota_offsets[slot];
         let slot_cap = self.ota_sizes[slot];
         if app_size > slot_cap {

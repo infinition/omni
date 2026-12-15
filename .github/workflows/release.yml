@@ -53,11 +53,13 @@ jobs:
           VER="${{ steps.version.outputs.clean }}"
           cp bootloader/omni_bootloader_esp32s3.bin companion-mac/dist/
           cp partitions/omni_32mb.csv companion-mac/dist/
+          cp firmware/prebuilt/omni_os_merged_esp32s3.bin companion-mac/dist/
           (
             cd companion-mac/dist
             shasum -a 256 \
               "OmniStudio-${VER}-macos-arm64.dmg" \
               "OmniStudio-${VER}-macos-arm64.zip" \
+              "omni_os_merged_esp32s3.bin" \
               "omni_bootloader_esp32s3.bin" \
               "omni_32mb.csv" > checksums-sha256.txt
           )
@@ -70,6 +72,7 @@ jobs:
           VER="${{ steps.version.outputs.clean }}"
           DMG="companion-mac/dist/OmniStudio-${VER}-macos-arm64.dmg"
           ZIP="companion-mac/dist/OmniStudio-${VER}-macos-arm64.zip"
+          MERGED="companion-mac/dist/omni_os_merged_esp32s3.bin"
           BL="companion-mac/dist/omni_bootloader_esp32s3.bin"
           PT="companion-mac/dist/omni_32mb.csv"
           SUM="companion-mac/dist/checksums-sha256.txt"
@@ -83,21 +86,21 @@ jobs:
              ```bash
              xattr -cr /Applications/OmniStudio.app
              ```
-          3. Launch `OmniStudio.app` and connect your Waveshare ESP32-S3-Touch-AMOLED-2.06 via USB-C.
+          3. Launch `OmniStudio.app`, connect your Waveshare ESP32-S3-Touch-AMOLED-2.06 via USB-C, and click **Flash Omni OS** to install or restore Omni in one click (no Rust toolchain required).
 
-          ### Omni OS Firmware (ESP32-S3, 32 MB Flash)
-          Build and flash Omni OS with the included custom rollback bootloader (`omni_bootloader_esp32s3.bin`) and 6-slot partition table (`omni_32mb.csv`):
+          ### Omni OS Prebuilt Merged Image (ESP32-S3, 32 MB Flash)
+          You can also flash `omni_os_merged_esp32s3.bin` directly at `0x0` via `espflash`:
           ```bash
-          ./scripts/flash_omni.sh /dev/cu.usbmodem1101
+          espflash write-bin --port /dev/cu.usbmodem1101 0x0 omni_os_merged_esp32s3.bin
           ```
           EOF
           )
           NOTES="${NOTES//VERSION/${VER}}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG" "$ZIP" "$BL" "$PT" "$SUM" --clobber
+            gh release upload "$TAG" "$DMG" "$ZIP" "$MERGED" "$BL" "$PT" "$SUM" --clobber
           else
-            gh release create "$TAG" "$DMG" "$ZIP" "$BL" "$PT" "$SUM" \
+            gh release create "$TAG" "$DMG" "$ZIP" "$MERGED" "$BL" "$PT" "$SUM" \
               --title "Omni ${TAG}" \
               --notes "$NOTES"
           fi

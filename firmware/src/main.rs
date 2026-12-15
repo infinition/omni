@@ -1076,7 +1076,7 @@ async fn main(_spawner: Spawner) {
                 }
                 OmniPage::Flash => {
                     if tap_event {
-                        if let Some(slot) = storage_view::tap_slot(last_touch_x, last_touch_y, &flash_mgr.meta) {
+                        if let Some(slot) = storage_view::tap_slot(last_touch_x, last_touch_y, &flash_mgr) {
                             sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
                             boot_slot_req = Some(slot);
                         }
@@ -1219,7 +1219,7 @@ fn render_page<SPI: embedded_hal::spi::SpiDevice, DELAY: embedded_hal::delay::De
             vault_reader.render(fb, lang, notes, sd_storage.is_some());
         }
         OmniPage::Flash => {
-            let _ = storage_view::render(fb, lang, &flash_mgr.meta, sd_mb);
+            let _ = storage_view::render(fb, lang, flash_mgr, sd_mb);
         }
     }
 }
