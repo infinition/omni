@@ -15,11 +15,13 @@ cargo build --release
 
 BIN="$ROOT_DIR/firmware/target/xtensa-esp32s3-none-elf/release/omni-os"
 PT="$ROOT_DIR/partitions/omni_32mb.csv"
+BL="$ROOT_DIR/bootloader/omni_bootloader_esp32s3.bin"
 
-echo "Flashing Omni OS (32 MB, 6 OTA slots) to ${PORT}..."
+echo "Flashing Omni OS (custom rollback bootloader + 32 MB 6-slot layout) to ${PORT}..."
 espflash flash \
     --port "$PORT" \
     --flash-size 32mb \
+    --bootloader "$BL" \
     --partition-table "$PT" \
     "$BIN"
 

@@ -54,10 +54,13 @@
 | `ota_0` .. `ota_5` | app | `0x200000` | 6 x 4 MB | 24 MB multi-firmware instant-boot cache |
 | `storage` | data | `0x1A00000` | 6 MB | Reserved internal storage |
 
-### Returning to Omni OS from a Launched `.bin`
+### Returning to Omni OS from Any Launched `.bin` (Zero USB Needed)
 
-1. **Any unmodified `.bin` (USB)**: Click **Return to Omni** in Omni Studio (or run `espflash write-bin 0xF000` with 8 KB of `0xFF`). Boots straight back to Omni OS in ~1 s and preserves all 6 cached slots.
-2. **Omni-aware firmwares (standalone, no USB)**: Drop in [`sdk/omni_return.rs`](sdk/omni_return.rs) (Rust `no_std`) or [`sdk/omni_return.h`](sdk/omni_return.h) (ESP-IDF / Arduino) and call it on a long press of the `BOOT` button (`GPIO0`) to switch back to `factory` in ~200 ms.
+Omni ships with a custom 22 KB ESP-IDF v5.4.1 second-stage bootloader ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) that guarantees unbrickable, standalone return to Omni OS for **any unmodified third-party `.bin` firmware**:
+
+1. **Automatic One-Shot Return (Primary, Zero Cable)**: Omni writes `otadata` with `ESP_OTA_IMG_NEW` and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. Your launched `.bin` runs normally until you reboot or power-cycle the watch (for example, Reboot in the app, or hold `PWR` to power off and tap `PWR` to turn back on). On reboot, the bootloader automatically marks the slot `ABORTED` and boots straight back into Omni OS (`factory`) in ~200 ms, keeping all 6 cached slots intact. If a broken `.bin` crashes or bootloops, it also recovers automatically to Omni OS.
+2. **Hardware `PWR` Hold Safety Net (Zero Cable)**: For rare third-party ESP-IDF apps that explicitly confirm themselves `VALID`, holding the physical `PWR` button (`GPIO10`, active-HIGH) continuously for 1.5 s during boot triggers `bootloader_after_init()` ([`bootloader/bootloader_components/omni_boot_hook/omni_boot_hook.c`](bootloader/bootloader_components/omni_boot_hook/omni_boot_hook.c)), erasing only the 8 KB `otadata` partition and returning to Omni OS.
+3. **USB Recovery & Optional App SDK**: Omni Studio also includes a one-click **Return to Omni** button, and [`sdk/omni_return.rs`](sdk/omni_return.rs) / [`sdk/omni_return.h`](sdk/omni_return.h) let Omni-aware apps jump back directly in software.
 
 ### Build & Flash
 
@@ -119,10 +122,13 @@ Omni is an independent open-source project licensed under the MIT License (`Copy
   - **Suivi des releases GitHub** : associez n'importe quelle application `.bin` à une URL `github.com/owner/repo` pour détecter les nouvelles releases et mettre à jour le binaire sur la montre en un clic.
   - **Retour vers Omni en un clic** : efface uniquement les 8 Ko de `otadata` à `0xF000` pour revenir sur Omni OS depuis n'importe quel `.bin` tiers non modifié, tout en conservant les 6 slots OTA en cache.
 
-### Revenir sur Omni OS depuis un `.bin` lancé
+### Revenir sur Omni OS depuis n'importe quel `.bin` (sans câble USB)
 
-1. **N'importe quel `.bin` non modifié (USB)** : cliquez sur **Retour sur Omni** dans Omni Studio (ou effacez les 8 Ko à `0xF000` avec `espflash`). La montre redémarre sur Omni OS en ~1 s sans perdre le cache des 6 slots.
-2. **Firmwares compatibles Omni (autonome, sans USB)** : intégrez [`sdk/omni_return.rs`](sdk/omni_return.rs) (Rust `no_std`) ou [`sdk/omni_return.h`](sdk/omni_return.h) (ESP-IDF / Arduino) et appelez la fonction sur un appui long du bouton `BOOT` (`GPIO0`) pour basculer vers `factory` en ~200 ms.
+Omni embarque un bootloader ESP-IDF v5.4.1 personnalisé de 22 Ko ([`bootloader/omni_bootloader_esp32s3.bin`](bootloader/omni_bootloader_esp32s3.bin)) qui garantit un retour autonome sur Omni OS pour **n'importe quel `.bin` tiers non modifié** :
+
+1. **Retour automatique One-Shot (principal, sans câble)** : Omni lance chaque `.bin` avec l'état `ESP_OTA_IMG_NEW` et `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. L'application fonctionne normalement tant que la montre tourne ; dès que vous redémarrez ou éteignez puis rallumez la montre (ex. bouton Reboot de l'app ou appui long `PWR` pour éteindre puis rallumer), le bootloader bascule automatiquement sur Omni OS (`factory`) en ~200 ms tout en gardant les 6 slots en cache. En cas de crash ou bootloop d'un `.bin`, la montre revient aussi toute seule sur Omni OS.
+2. **Filet de sécurité matériel sur `PWR` (sans câble)** : si un firmware ESP-IDF tiers confirme explicitement sa partition comme `VALID`, maintenir le bouton physique `PWR` (`GPIO10`) pendant 1,5 s au démarrage exécute `bootloader_after_init()` ([`bootloader/bootloader_components/omni_boot_hook/omni_boot_hook.c`](bootloader/bootloader_components/omni_boot_hook/omni_boot_hook.c)), efface uniquement les 8 Ko de `otadata` et relance Omni OS sans toucher aux 6 slots.
+3. **Récupération USB et SDK optionnel** : Omni Studio propose aussi un bouton **Retour sur Omni** en un clic, et [`sdk/omni_return.rs`](sdk/omni_return.rs) / [`sdk/omni_return.h`](sdk/omni_return.h) permettent un retour logiciel direct depuis vos propres firmwares.
 
 ### Compilation et installation
 

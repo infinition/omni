@@ -8,7 +8,6 @@ use alloc::vec;
 use embedded_hal::delay::DelayNs;
 use embedded_hal::spi::SpiDevice;
 use embedded_storage::{ReadStorage, Storage};
-use esp_bootloader_esp_idf::ota::Ota;
 use esp_bootloader_esp_idf::partitions::{
     self, AppPartitionSubType, DataPartitionSubType, PartitionType,
 };
@@ -316,25 +315,46 @@ impl FlashManager {
         self.save_meta();
     }
 
-    /// Switch `otadata` to boot `slot` (0..NUM_SLOTS) and immediately reboot into it.
+    /// Switch `otadata` to boot `slot` (0..NUM_SLOTS) in One-Shot Rollback mode
+    /// and immediately reboot into it.
+    ///
+    /// With Omni's custom ESP-IDF bootloader (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`):
+    /// - Boot 1 sees `ota_state = NEW`, transitions it to `PENDING_VERIFY`, and launches the app.
+    /// - Any subsequent reboot or power-cycle marks it `ABORTED`, sees sector 1 empty,
+    ///   and automatically returns to `factory` (Omni OS) with zero USB cable required.
     pub fn boot_slot(&mut self, slot: usize) -> Result<(), FlashError> {
-        let sub = slot_to_app_subtype(slot).ok_or(FlashError::NoPartitionTable)?;
-        if self.ota_count == 0 || slot >= self.ota_count {
+        if self.ota_count == 0 || slot >= self.ota_count || self.otadata_size < 0x2000 {
             return Err(FlashError::NoPartitionTable);
         }
-        let mut pt_buf = [0u8; partitions::PARTITION_TABLE_MAX_LEN];
-        let pt = partitions::read_partition_table(&mut self.flash, &mut pt_buf)
-            .map_err(|_| FlashError::NoPartitionTable)?;
-        let ota_part = pt
-            .find_partition(PartitionType::Data(DataPartitionSubType::Ota))
-            .map_err(|_| FlashError::NoPartitionTable)?
-            .ok_or(FlashError::NoPartitionTable)?;
-        let mut ota_storage = ota_part.as_embedded_storage(&mut self.flash);
-        let mut ota = Ota::new(&mut ota_storage, self.ota_count)
+
+        // Erase both 4 KB otadata sectors cleanly so no stale OTA entry remains in sector 1.
+        let blank = [0xFFu8; 32];
+        self.flash
+            .write(self.otadata_offset + 0x1000, &blank)
             .map_err(|_| FlashError::FlashWriteError)?;
-        ota.set_current_app_partition(sub)
+
+        // Construct exact ESP-IDF esp_ota_select_entry_t (32 bytes):
+        //   [0..4]   ota_seq   = (slot + 1) -> (ota_seq - 1) % ota_count == slot (valid for all 6 slots)
+        //   [4..24]  seq_label = 0xFF
+        //   [24..28] ota_state = 0x0000_0000 (ESP_OTA_IMG_NEW)
+        //   [28..32] crc       = esp_rom_crc32_le(u32::MAX, &ota_seq.to_le_bytes())
+        let ota_seq: u32 = (slot as u32) + 1;
+        let seq_bytes = ota_seq.to_le_bytes();
+        let crc = crc32_update(0, &seq_bytes) ^ 0xFFFF_FFFF;
+
+        let mut entry = [0xFFu8; 32];
+        entry[0..4].copy_from_slice(&seq_bytes);
+        entry[24..28].copy_from_slice(&0u32.to_le_bytes()); // ESP_OTA_IMG_NEW
+        entry[28..32].copy_from_slice(&crc.to_le_bytes());
+
+        self.flash
+            .write(self.otadata_offset, &entry)
             .map_err(|_| FlashError::FlashWriteError)?;
-        println!("[FLASH] Booting slot ota_{} (offset 0x{:X})", slot, self.ota_offsets[slot]);
+
+        println!(
+            "[FLASH] One-shot booting slot ota_{} (offset 0x{:X}, seq={}, crc=0x{:08X})",
+            slot, self.ota_offsets[slot], ota_seq, crc
+        );
         esp_hal::system::software_reset();
     }
 
