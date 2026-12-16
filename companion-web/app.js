@@ -274,7 +274,8 @@
       const info = JSON.parse(dec.decode(await sendCommand(CMD.INFO)));
       const apps = JSON.parse(dec.decode(await sendCommand(CMD.LIST_APPS)));
       const notes = JSON.parse(dec.decode(await sendCommand(CMD.LIST_VAULT)));
-      const sdCode = parseInt($("sdDirSelect").value, 10) || 3;
+      const parsedSd = parseInt($("sdDirSelect").value, 10);
+      const sdCode = Number.isNaN(parsedSd) ? 3 : parsedSd;
       const sdItems = JSON.parse(dec.decode(await sendCommand(CMD.LIST_DIR, new Uint8Array([sdCode]))));
       renderTelemetry(info);
       renderApps(apps);
@@ -741,10 +742,17 @@
     $("vaultFileInput").addEventListener("change", (e) => handleFiles(e.target.files, 1));
     $("sdFileInput").addEventListener("change", async (e) => {
       if (!port) return;
-      const dirCode = parseInt($("sdDirSelect").value, 10) || 3;
+      const dirCode = parseInt($("sdDirSelect").value, 10);
+      const targetDir = Number.isNaN(dirCode) ? 3 : dirCode;
       for (const file of Array.from(e.target.files)) {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        await uploadBuffer(dirCode, sanitizeFat83(file.name), buf);
+        const ext = file.name.split(".").pop().toLowerCase();
+        if ((targetDir === 0 || targetDir === 2) && (ext === "png" || ext === "ico" || ext === "jpg" || ext === "jpeg" || ext === "webp")) {
+          const ico = await convertImageToRgb565(file);
+          await uploadBuffer(targetDir, sanitizeFat83(file.name, "ICO"), ico);
+        } else {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          await uploadBuffer(targetDir, sanitizeFat83(file.name), buf);
+        }
       }
       await refreshAll();
     });
@@ -758,10 +766,17 @@
       e.preventDefault();
       dropSd.classList.remove("dragover");
       if (!port || !e.dataTransfer || !e.dataTransfer.files.length) return;
-      const dirCode = parseInt($("sdDirSelect").value, 10) || 3;
+      const dirCode = parseInt($("sdDirSelect").value, 10);
+      const targetDir = Number.isNaN(dirCode) ? 3 : dirCode;
       for (const file of Array.from(e.dataTransfer.files)) {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        await uploadBuffer(dirCode, sanitizeFat83(file.name), buf);
+        const ext = file.name.split(".").pop().toLowerCase();
+        if ((targetDir === 0 || targetDir === 2) && (ext === "png" || ext === "ico" || ext === "jpg" || ext === "jpeg" || ext === "webp")) {
+          const ico = await convertImageToRgb565(file);
+          await uploadBuffer(targetDir, sanitizeFat83(file.name, "ICO"), ico);
+        } else {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          await uploadBuffer(targetDir, sanitizeFat83(file.name), buf);
+        }
       }
       await refreshAll();
     });

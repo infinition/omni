@@ -104,6 +104,17 @@ struct OmniStudioView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 8)
                     .background(Color.red.opacity(0.12))
+                } else if !vm.statusMessage.isEmpty && !vm.isBusy {
+                    HStack {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(vm.statusMessage).font(.caption).lineLimit(1)
+                        Spacer()
+                        Button("OK") { vm.statusMessage = "" }.buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+                    .background(Color.green.opacity(0.10))
                 }
 
                 Group {
@@ -634,7 +645,9 @@ struct OmniStudioView: View {
             for p in matching {
                 let loaded: URL? = await withCheckedContinuation { cont in
                     p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                        if let url = item as? URL {
+                            cont.resume(returning: url)
+                        } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                             cont.resume(returning: url)
                         } else {
                             cont.resume(returning: nil)
@@ -657,7 +670,8 @@ struct OmniStudioView: View {
             return false
         }
         p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+            let resolved = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+            if let url = resolved {
                 let ext = url.pathExtension.lowercased()
                 if ["png", "ico", "jpg", "jpeg", "webp", "icns"].contains(ext) {
                     Task { @MainActor in

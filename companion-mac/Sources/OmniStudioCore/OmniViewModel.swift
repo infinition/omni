@@ -170,13 +170,17 @@ public final class OmniViewModel: ObservableObject {
                 let fatName: String
                 let dir: OmniDir
 
-                if !rawToTargetDir && ["png", "ico", "jpg", "jpeg", "webp", "icns"].contains(ext) {
+                let isImageExt = ["png", "ico", "jpg", "jpeg", "webp", "icns"].contains(ext)
+                let shouldConvertIcon = isImageExt && (!rawToTargetDir || targetDir == .apps || targetDir == .root)
+
+                if shouldConvertIcon {
                     guard let iconData = OmniFrameCodec.convertImageToRgb565Icon(url: url) else {
+                        errorMessage = "Failed to convert icon: \(url.lastPathComponent)"
                         continue
                     }
                     uploadData = iconData
                     fatName = OmniFrameCodec.sanitizeFat83(name: url.lastPathComponent, forcedExt: "ICO")
-                    dir = .apps
+                    dir = rawToTargetDir ? targetDir : .apps
                 } else if !rawToTargetDir && ext == "md" {
                     guard let raw = try? Data(contentsOf: url) else { continue }
                     uploadData = raw
@@ -198,6 +202,9 @@ public final class OmniViewModel: ObservableObject {
                     try await Task.detached {
                         try clientRef.uploadFile(dir: dir, fatName: fatName, data: uploadData, onProgress: onProg)
                     }.value
+                    if shouldConvertIcon {
+                        statusMessage = "\(fatName) (48x48 OIA1) -> \(dir.displayPath)"
+                    }
                 } catch {
                     errorMessage = error.localizedDescription
                     break
