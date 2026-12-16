@@ -170,7 +170,7 @@ public final class OmniViewModel: ObservableObject {
                 let fatName: String
                 let dir: OmniDir
 
-                if !rawToTargetDir && (ext == "png" || ext == "jpg" || ext == "jpeg") {
+                if !rawToTargetDir && ["png", "ico", "jpg", "jpeg", "webp", "icns"].contains(ext) {
                     guard let iconData = OmniFrameCodec.convertImageToRgb565Icon(url: url) else {
                         continue
                     }
@@ -202,6 +202,40 @@ public final class OmniViewModel: ObservableObject {
                     errorMessage = error.localizedDescription
                     break
                 }
+            }
+        }
+    }
+
+    public func uploadIconForApp(_ url: URL, app: DeviceAppItem) {
+        guard connectedPort != nil, !isBusy else { return }
+        guard let iconData = OmniFrameCodec.convertImageToRgb565Icon(url: url) else {
+            errorMessage = "Unsupported image format"
+            return
+        }
+        let targetDir: OmniDir = app.dir == "APPS" ? .apps : .root
+        let fatName = OmniFrameCodec.sanitizeFat83(name: app.name, forcedExt: "ICO")
+        isBusy = true
+        errorMessage = nil
+        transferLabel = fatName
+        transferProgress = 0
+        let clientRef = client
+
+        Task {
+            defer {
+                isBusy = false
+                transferLabel = ""
+                transferProgress = 0
+                refreshAll()
+            }
+            let onProg: @Sendable (Double) -> Void = { [weak self = self] pct in
+                Task { @MainActor in self?.transferProgress = pct }
+            }
+            do {
+                try await Task.detached {
+                    try clientRef.uploadFile(dir: targetDir, fatName: fatName, data: iconData, onProgress: onProg)
+                }.value
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }

@@ -37,8 +37,8 @@
       firmware: "Omni OS",
       slots_title: "32 MB Flash Cache (6 x 4 MB)",
       apps_title: "SD Apps (.bin & .ico)",
-      upload_bin: "Upload .bin / .png",
-      drop_apps: "Drop .bin firmwares or .png icons here",
+      upload_bin: "Upload .bin / .png / .ico",
+      drop_apps: "Drop .bin firmwares or .png / .ico icons here",
       vault_title: "Obsidian Vault (/VAULT)",
       upload_md: "Upload .md",
       drop_vault: "Drop Obsidian .md notes here",
@@ -52,7 +52,7 @@
       del: "Delete",
       clear: "Clear",
       empty: "Empty",
-      instant: "INSTANT",
+      instant: "FLASH",
       install: "Install",
       download: "Download PNG",
       close: "Close",
@@ -77,8 +77,8 @@
       firmware: "Omni OS",
       slots_title: "Cache Flash 32 Mo (6 x 4 Mo)",
       apps_title: "Apps SD (.bin & .ico)",
-      upload_bin: "Envoyer .bin / .png",
-      drop_apps: "Déposez vos firmwares .bin ou icônes .png ici",
+      upload_bin: "Envoyer .bin / .png / .ico",
+      drop_apps: "Déposez vos firmwares .bin ou icônes .png / .ico ici",
       vault_title: "Coffre Obsidian (/VAULT)",
       upload_md: "Envoyer .md",
       drop_vault: "Déposez vos notes Obsidian .md ici",
@@ -92,7 +92,7 @@
       del: "Suppr.",
       clear: "Vider",
       empty: "Vide",
-      instant: "INSTANT",
+      instant: "FLASH",
       install: "Installer",
       download: "Télécharger PNG",
       close: "Fermer",
@@ -431,24 +431,106 @@
     }
   }
 
+  async function decodeImageElement(file) {
+    try {
+      return await createImageBitmap(file);
+    } catch (_) {
+      return await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error("Unsupported image"));
+        };
+        img.src = url;
+      });
+    }
+  }
+
   async function convertImageToRgb565(file) {
-    const bmp = await createImageBitmap(file);
+    let bmp;
+    try {
+      bmp = await decodeImageElement(file);
+    } catch (_) {
+      const raw = new Uint8Array(await file.arrayBuffer());
+      if (raw.length === 4608 || (raw.length === 6916 && raw[0] === 0x4f && raw[1] === 0x49 && raw[2] === 0x41 && raw[3] === 0x31)) {
+        return raw;
+      }
+      throw new Error("Unsupported icon format");
+    }
+
+    const srcW = bmp.naturalWidth || bmp.width;
+    const srcH = bmp.naturalHeight || bmp.height;
+    const workScale = Math.min(1, 512 / Math.max(1, srcW, srcH));
+    const workW = Math.max(1, Math.round(srcW * workScale));
+    const workH = Math.max(1, Math.round(srcH * workScale));
+
+    const work = document.createElement("canvas");
+    work.width = workW;
+    work.height = workH;
+    const wctx = work.getContext("2d");
+    wctx.drawImage(bmp, 0, 0, workW, workH);
+    const wdata = wctx.getImageData(0, 0, workW, workH).data;
+
+    let minX = workW;
+    let minY = workH;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < workH; y++) {
+      for (let x = 0; x < workW; x++) {
+        const a = wdata[(y * workW + x) * 4 + 3];
+        if (a > 16) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    const sx = maxX >= minX ? minX : 0;
+    const sy = maxY >= minY ? minY : 0;
+    const sw = maxX >= minX ? maxX - minX + 1 : workW;
+    const sh = maxY >= minY ? maxY - minY + 1 : workH;
+
+    const dim = 48;
     const c = document.createElement("canvas");
-    c.width = 48;
-    c.height = 48;
+    c.width = dim;
+    c.height = dim;
     const ctx = c.getContext("2d");
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, 48, 48);
-    ctx.drawImage(bmp, 0, 0, 48, 48);
-    const rgba = ctx.getImageData(0, 0, 48, 48).data;
-    const out = new Uint8Array(48 * 48 * 2);
-    for (let i = 0; i < 48 * 48; i++) {
-      const r = rgba[i * 4] >> 3;
-      const g = rgba[i * 4 + 1] >> 2;
-      const b = rgba[i * 4 + 2] >> 3;
-      const v = (r << 11) | (g << 5) | b;
-      out[i * 2] = (v >> 8) & 0xff;
-      out[i * 2 + 1] = v & 0xff;
+    ctx.clearRect(0, 0, dim, dim);
+    const fit = Math.min(dim / sw, dim / sh);
+    const dw = sw * fit;
+    const dh = sh * fit;
+    const dx = (dim - dw) / 2;
+    const dy = (dim - dh) / 2;
+    ctx.drawImage(work, sx, sy, sw, sh, dx, dy, dw, dh);
+
+    const rgba = ctx.getImageData(0, 0, dim, dim).data;
+    const out = new Uint8Array(4 + dim * dim * 3);
+    out[0] = 0x4f; // 'O'
+    out[1] = 0x49; // 'I'
+    out[2] = 0x41; // 'A'
+    out[3] = 0x31; // '1'
+    const alphaOff = 4 + dim * dim * 2;
+    for (let i = 0; i < dim * dim; i++) {
+      const a = rgba[i * 4 + 3];
+      out[alphaOff + i] = a;
+      if (a === 0) {
+        out[4 + i * 2] = 0;
+        out[4 + i * 2 + 1] = 0;
+      } else {
+        const r = rgba[i * 4] >> 3;
+        const g = rgba[i * 4 + 1] >> 2;
+        const b = rgba[i * 4 + 2] >> 3;
+        const v = (r << 11) | (g << 5) | b;
+        out[4 + i * 2] = (v >> 8) & 0xff;
+        out[4 + i * 2 + 1] = v & 0xff;
+      }
     }
     return out;
   }
@@ -479,7 +561,7 @@
     if (!port) return;
     for (const file of Array.from(fileList)) {
       const ext = file.name.split(".").pop().toLowerCase();
-      if (ext === "png" || ext === "jpg" || ext === "jpeg") {
+      if (ext === "png" || ext === "ico" || ext === "jpg" || ext === "jpeg" || ext === "webp") {
         const ico = await convertImageToRgb565(file);
         await uploadBuffer(0, sanitizeFat83(file.name, "ICO"), ico);
       } else if (ext === "md") {

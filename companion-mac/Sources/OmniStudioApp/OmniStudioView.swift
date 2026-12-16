@@ -236,7 +236,7 @@ struct OmniStudioView: View {
                         .disabled(vm.connectedPort == nil || vm.isBusy)
 
                         Button(loc.t("studio_upload_icon")) {
-                            pickFiles(types: [.png, .jpeg], dir: .apps)
+                            pickFiles(types: [.png, .ico, .jpeg], dir: .apps)
                         }
                         .buttonStyle(.bordered)
                         .disabled(vm.connectedPort == nil || vm.isBusy)
@@ -295,6 +295,9 @@ struct OmniStudioView: View {
                         }
                         .padding(12)
                         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                            handleIconDropOnApp(providers: providers, app: app)
+                        }
                     }
                 }
 
@@ -624,17 +627,45 @@ struct OmniStudioView: View {
     }
 
     private func handleDrop(providers: [NSItemProvider], dir: OmniDir, rawToTargetDir: Bool = false) -> Bool {
-        var foundAny = false
-        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            foundAny = true
-            p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !matching.isEmpty else { return false }
+        Task { @MainActor in
+            var urls: [URL] = []
+            for p in matching {
+                let loaded: URL? = await withCheckedContinuation { cont in
+                    p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                            cont.resume(returning: url)
+                        } else {
+                            cont.resume(returning: nil)
+                        }
+                    }
+                }
+                if let url = loaded {
+                    urls.append(url)
+                }
+            }
+            if !urls.isEmpty {
+                vm.uploadLocalFiles(urls, targetDir: dir, rawToTargetDir: rawToTargetDir)
+            }
+        }
+        return true
+    }
+
+    private func handleIconDropOnApp(providers: [NSItemProvider], app: DeviceAppItem) -> Bool {
+        guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+            return false
+        }
+        p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                let ext = url.pathExtension.lowercased()
+                if ["png", "ico", "jpg", "jpeg", "webp", "icns"].contains(ext) {
                     Task { @MainActor in
-                        vm.uploadLocalFiles([url], targetDir: dir, rawToTargetDir: rawToTargetDir)
+                        vm.uploadIconForApp(url, app: app)
                     }
                 }
             }
         }
-        return foundAny
+        return true
     }
 }

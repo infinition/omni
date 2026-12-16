@@ -205,11 +205,29 @@ impl Framebuffer {
         }
     }
 
-    /// Blit a big-endian RGB565 icon (e.g. 48x48 from SD `.ico`) with squircle corner clipping.
+    /// Blit a 48x48 icon from SD `.ico` with squircle corner clipping.
+    /// Supports both:
+    /// - OIA1 alpha format: b"OIA1" + w*h*2 bytes big-endian RGB565 + w*h bytes alpha (0..255)
+    /// - Legacy opaque format: w*h*2 bytes big-endian RGB565
     pub fn blit_icon_rounded(&mut self, dst_x: i32, dst_y: i32, w: usize, h: usize, data: &[u8]) {
-        if data.len() < w * h * 2 {
+        let px_total = w * h;
+        let alpha_len = 4 + px_total * 3;
+        let legacy_len = px_total * 2;
+        let has_alpha = data.len() >= alpha_len && &data[0..4] == b"OIA1";
+        if !has_alpha && data.len() < legacy_len {
             return;
         }
+        let rgb_slice = if has_alpha {
+            &data[4..4 + legacy_len]
+        } else {
+            &data[..legacy_len]
+        };
+        let alpha_slice = if has_alpha {
+            Some(&data[4 + legacy_len..alpha_len])
+        } else {
+            None
+        };
+
         let r = (w.min(h) / 5) as i32; // Squircle-like corner radius (~10 px on 48x48)
         for row in 0..h {
             let py = dst_y + row as i32;
@@ -241,9 +259,37 @@ impl Framebuffer {
                 if dx * dx + dy * dy > r * r {
                     continue;
                 }
-                let off = (row * w + col) * 2;
-                let be = u16::from_le_bytes([data[off], data[off + 1]]);
-                self.buf[py as usize * WIDTH + px as usize] = be;
+                let idx = row * w + col;
+                let off = idx * 2;
+                let dst_idx = py as usize * WIDTH + px as usize;
+
+                if let Some(alphas) = alpha_slice {
+                    let a = alphas[idx];
+                    if a == 0 {
+                        continue;
+                    }
+                    if a == 255 {
+                        self.buf[dst_idx] = u16::from_le_bytes([rgb_slice[off], rgb_slice[off + 1]]);
+                    } else {
+                        let bg = u16::from_be(self.buf[dst_idx]);
+                        let fg = u16::from_be_bytes([rgb_slice[off], rgb_slice[off + 1]]);
+                        let br = ((bg >> 11) & 0x1F) as u32;
+                        let bg_c = ((bg >> 5) & 0x3F) as u32;
+                        let bb = (bg & 0x1F) as u32;
+                        let fr = ((fg >> 11) & 0x1F) as u32;
+                        let fg_c = ((fg >> 5) & 0x3F) as u32;
+                        let fb = (fg & 0x1F) as u32;
+                        let au = a as u32;
+                        let inv = 255 - au;
+                        let rr = ((fr * au + br * inv + 127) / 255) as u16;
+                        let gg = ((fg_c * au + bg_c * inv + 127) / 255) as u16;
+                        let bb_o = ((fb * au + bb * inv + 127) / 255) as u16;
+                        self.buf[dst_idx] = ((rr << 11) | (gg << 5) | bb_o).to_be();
+                    }
+                } else {
+                    let be = u16::from_le_bytes([rgb_slice[off], rgb_slice[off + 1]]);
+                    self.buf[dst_idx] = be;
+                }
             }
         }
     }

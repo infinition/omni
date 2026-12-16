@@ -130,15 +130,112 @@ public enum OmniFrameCodec {
         return cleanExt.isEmpty ? finalBase : "\(finalBase).\(cleanExt)"
     }
 
-    /// Convert any PNG/JPEG image URL into a 48x48 big-endian RGB565 icon (4608 bytes) for Omni App Deck.
+    public static let iconAlphaMagic: [UInt8] = [0x4F, 0x49, 0x41, 0x31] // "OIA1"
+    public static let iconLegacyBytes = 48 * 48 * 2 // 4608 bytes opaque RGB565
+    public static let iconAlphaBytes = 4 + 48 * 48 * 2 + 48 * 48 // 6916 bytes OIA1 + RGB565 + A8
+
+    /// Convert any PNG/ICO/JPEG/WebP image URL into an Omni 48x48 OIA1 icon (6916 bytes:
+    /// "OIA1" + 4608 B big-endian unpremultiplied RGB565 + 2304 B alpha).
+    /// Automatically picks the highest-resolution representation in multi-frame .ico files,
+    /// trims empty transparent margins, and preserves full alpha transparency.
+    /// If the file is already a pre-encoded Omni raw icon (4608 B or 6916 B OIA1), returns it as-is.
     public static func convertImageToRgb565Icon(url: URL) -> Data? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let count = CGImageSourceGetCount(src)
+            if count > 0 {
+                var bestIdx = 0
+                var bestArea = -1
+                for i in 0..<count {
+                    if let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any] {
+                        let w = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
+                        let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
+                        let area = w * h
+                        if area > bestArea {
+                            bestArea = area
+                            bestIdx = i
+                        }
+                    }
+                }
+                if let cgImage = CGImageSourceCreateImageAtIndex(src, bestIdx, nil) {
+                    return convertCGImageToOmniIcon(cgImage)
+                }
+            }
+        }
+        // Fallback: already-converted raw Omni .ico (4608 B legacy or 6916 B OIA1)
+        if let raw = try? Data(contentsOf: url) {
+            if raw.count == iconLegacyBytes {
+                return raw
+            }
+            if raw.count == iconAlphaBytes && Array(raw.prefix(4)) == iconAlphaMagic {
+                return raw
+            }
+        }
+        return nil
+    }
+
+    /// Trim empty transparent margins (alpha <= 16), aspect-fit into 48x48,
+    /// and encode as Omni OIA1 (big-endian RGB565 + 8-bit alpha plane).
+    public static func convertCGImageToOmniIcon(_ cgImage: CGImage) -> Data? {
+        let srcW = cgImage.width
+        let srcH = cgImage.height
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        // Cap working bitmap at 512 px max side so huge 4K PNGs trim instantaneously
+        let maxSide = 512
+        let workScale = min(1.0, Double(maxSide) / Double(max(srcW, srcH)))
+        let workW = max(1, Int((Double(srcW) * workScale).rounded()))
+        let workH = max(1, Int((Double(srcH) * workScale).rounded()))
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        var workRgba = [UInt8](repeating: 0, count: workW * workH * 4)
+        guard let workCtx = CGContext(
+            data: &workRgba,
+            width: workW,
+            height: workH,
+            bitsPerComponent: 8,
+            bytesPerRow: workW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
             return nil
         }
+        workCtx.interpolationQuality = .high
+        workCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: workW, height: workH))
+
+        // Locate tight bounding box of visible pixels (alpha > 16 removes empty padding & faint edge halos)
+        var minX = workW
+        var minY = workH
+        var maxX = -1
+        var maxY = -1
+        for y in 0..<workH {
+            let rowBase = y * workW * 4
+            for x in 0..<workW {
+                let a = workRgba[rowBase + x * 4 + 3]
+                if a > 16 {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+
+        let trimmedImage: CGImage
+        if maxX >= minX && maxY >= minY, let workImg = workCtx.makeImage() {
+            let cropRect = CGRect(
+                x: minX,
+                y: minY,
+                width: maxX - minX + 1,
+                height: maxY - minY + 1
+            )
+            trimmedImage = workImg.cropping(to: cropRect) ?? workImg
+        } else {
+            trimmedImage = cgImage
+        }
+
+        // Aspect-fit centered into a transparent 48x48 canvas
         let dim = 48
         var rgba = [UInt8](repeating: 0, count: dim * dim * 4)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: &rgba,
             width: dim,
@@ -151,18 +248,46 @@ public enum OmniFrameCodec {
             return nil
         }
         ctx.interpolationQuality = .high
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        let cw = CGFloat(max(1, trimmedImage.width))
+        let ch = CGFloat(max(1, trimmedImage.height))
+        let fit = min(CGFloat(dim) / cw, CGFloat(dim) / ch)
+        let dw = cw * fit
+        let dh = ch * fit
+        let dx = (CGFloat(dim) - dw) / 2.0
+        let dy = (CGFloat(dim) - dh) / 2.0
+        ctx.draw(trimmedImage, in: CGRect(x: dx, y: dy, width: dw, height: dh))
 
-        var out = Data(capacity: dim * dim * 2)
+        // Encode OIA1: [4B magic][4608B big-endian unpremultiplied RGB565][2304B alpha]
+        var out = Data(capacity: iconAlphaBytes)
+        out.append(contentsOf: iconAlphaMagic)
+        var alphaPlane = Data(capacity: dim * dim)
         for i in 0..<(dim * dim) {
-            let r = UInt16(rgba[i * 4]) >> 3
-            let g = UInt16(rgba[i * 4 + 1]) >> 2
-            let b = UInt16(rgba[i * 4 + 2]) >> 3
-            let rgb565 = (r << 11) | (g << 5) | b
-            // Omni framebuffer expects big-endian RGB565 bytes
-            out.append(UInt8((rgb565 >> 8) & 0xFF))
-            out.append(UInt8(rgb565 & 0xFF))
+            let a = rgba[i * 4 + 3]
+            alphaPlane.append(a)
+            if a == 0 {
+                out.append(0)
+                out.append(0)
+            } else {
+                let r8: UInt16
+                let g8: UInt16
+                let b8: UInt16
+                if a == 255 {
+                    r8 = UInt16(rgba[i * 4])
+                    g8 = UInt16(rgba[i * 4 + 1])
+                    b8 = UInt16(rgba[i * 4 + 2])
+                } else {
+                    let ai = Int(a)
+                    let half = ai / 2
+                    r8 = UInt16(min(255, (Int(rgba[i * 4]) * 255 + half) / ai))
+                    g8 = UInt16(min(255, (Int(rgba[i * 4 + 1]) * 255 + half) / ai))
+                    b8 = UInt16(min(255, (Int(rgba[i * 4 + 2]) * 255 + half) / ai))
+                }
+                let rgb565 = ((r8 >> 3) << 11) | ((g8 >> 2) << 5) | (b8 >> 3)
+                out.append(UInt8((rgb565 >> 8) & 0xFF))
+                out.append(UInt8(rgb565 & 0xFF))
+            }
         }
+        out.append(alphaPlane)
         return out
     }
 }

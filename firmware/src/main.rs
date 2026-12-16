@@ -43,7 +43,7 @@ use crate::drivers::qspi_bus::QspiBus;
 use crate::i18n::Lang;
 use crate::peripherals::audio::{Es8311, SoundEffect};
 use crate::peripherals::cpu_clock;
-use crate::peripherals::flash_manager::FlashManager;
+use crate::peripherals::flash_manager::{FlashManager, LaunchPlan};
 use crate::peripherals::imu::Qmi8658Imu;
 use crate::peripherals::power::Axp2101Power;
 use crate::peripherals::rtc::{DateTime, Pcf85063aRtc};
@@ -54,9 +54,29 @@ use crate::peripherals::usb_studio::{StudioEvent, TelemetrySnapshot, UsbStudio};
 use crate::ui::app_deck::AppDeck;
 use crate::ui::control_center::{self, ControlAction, ControlState};
 use crate::ui::flash_progress;
+use crate::ui::modals::{
+    self, AppConfirmAction, IconPicker, IconPickerEvent, SlotActionChoice, SlotReplaceAction,
+};
 use crate::ui::storage_view;
 use crate::ui::vault_reader::VaultReader;
 use crate::ui::watchface::{self, WatchFaceState};
+
+enum OmniModal {
+    None,
+    AppConfirm {
+        app_idx: usize,
+    },
+    SlotReplace {
+        app_idx: usize,
+        app_offset: u32,
+        app_size: u32,
+        fingerprint: u32,
+    },
+    SlotAction {
+        slot_idx: usize,
+    },
+    IconPicker(IconPicker),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OmniPage {
@@ -242,6 +262,7 @@ async fn main(_spawner: Spawner) {
 
     let mut page = OmniPage::Watch;
     let mut page_dirty = true;
+    let mut active_modal = OmniModal::None;
     let mut app_deck = AppDeck::new();
     let mut vault_reader = VaultReader::new();
 
@@ -323,7 +344,9 @@ async fn main(_spawner: Spawner) {
             volume: sfx.master_volume,
             silent: !sfx.sfx_enabled,
         };
-        let mut launch_app_req: Option<usize> = None;
+        let mut remote_launch_app_req: Option<usize> = None;
+        let mut interactive_launch_req: Option<usize> = None;
+        let mut flash_prepared_req: Option<(usize, usize, u32, u32, u32)> = None;
         let mut boot_slot_req: Option<usize> = None;
 
         match usb_studio.poll(&mut sd_storage, &flash_mgr, &telem) {
@@ -335,6 +358,7 @@ async fn main(_spawner: Spawner) {
                 vault_reader.stop_scroll(new_notes);
                 app_deck.mark_dirty();
                 vault_reader.mark_dirty();
+                active_modal = OmniModal::None;
                 if screen_state < 3 {
                     if screen_state == 0 {
                         display.display_on();
@@ -370,13 +394,17 @@ async fn main(_spawner: Spawner) {
                 sfx.play(&mut audio_codec, SoundEffect::ToggleOn, Instant::now());
             }
             StudioEvent::LaunchApp(idx) => {
-                launch_app_req = Some(idx);
+                active_modal = OmniModal::None;
+                remote_launch_app_req = Some(idx);
             }
             StudioEvent::ClearSlot(s) => {
                 if s == 0xFF {
                     flash_mgr.clear_all_slots();
                 } else {
                     flash_mgr.clear_slot(s as usize);
+                }
+                if matches!(active_modal, OmniModal::SlotAction { .. } | OmniModal::SlotReplace { .. }) {
+                    active_modal = OmniModal::None;
                 }
                 page_dirty = true;
                 app_deck.mark_dirty();
@@ -399,6 +427,7 @@ async fn main(_spawner: Spawner) {
                 last_interaction = Instant::now();
                 cc_open = false;
                 cc_dragging = false;
+                active_modal = OmniModal::None;
                 match p {
                     0 => {
                         page = OmniPage::Watch;
@@ -451,8 +480,10 @@ async fn main(_spawner: Spawner) {
             continue;
         }
         let animating_list = !cc_open
-            && ((page == OmniPage::Apps && (app_deck.is_animating(apps_count) || was_touching))
-                || (page == OmniPage::Vault && (vault_reader.is_animating(notes_count) || was_touching)));
+            && ((matches!(active_modal, OmniModal::IconPicker(_)) && was_touching)
+                || (matches!(active_modal, OmniModal::None)
+                    && ((page == OmniPage::Apps && (app_deck.is_animating(apps_count) || was_touching))
+                        || (page == OmniPage::Vault && (vault_reader.is_animating(notes_count) || was_touching)))));
         let need_boost = swiping || cc_dragging || animating_list || usb_studio.is_uploading();
         let target_mhz = if need_boost { 240 } else { user_cpu_mhz };
         if active_cpu_mhz != target_mhz {
@@ -547,6 +578,7 @@ async fn main(_spawner: Spawner) {
             if screen_state >= 2 {
                 cc_open = false;
                 cc_dragging = false;
+                active_modal = OmniModal::None;
                 sfx.shutdown(&mut audio_codec);
                 display.set_brightness(0x00);
                 display.display_off();
@@ -673,7 +705,9 @@ async fn main(_spawner: Spawner) {
                             fb.compose_vertical_drawer(&snap_current, &snap_target, rev);
                             fb.flush_vsync_async(&mut display, &mut te_pin).await;
                         }
-                    } else if !(page == OmniPage::Vault && vault_reader.is_reading()) {
+                    } else if matches!(active_modal, OmniModal::None)
+                        && !(page == OmniPage::Vault && vault_reader.is_reading())
+                    {
                         // Control Center pull-down OR horizontal page swipe
                         if !swiping && !cc_dragging {
                             if touch_start_x == 0 && touch_start_y == 0 {
@@ -850,12 +884,14 @@ async fn main(_spawner: Spawner) {
         if !usb_studio.is_uploading() {
             if idle_secs >= 180 && screen_state > 0 {
                 cc_open = false;
+                active_modal = OmniModal::None;
                 sfx.shutdown(&mut audio_codec);
                 display.set_brightness(0x00);
                 display.display_off();
                 screen_state = 0;
             } else if idle_secs >= 20 && screen_state > 1 {
                 cc_open = false;
+                active_modal = OmniModal::None;
                 sfx.shutdown(&mut audio_codec);
                 if page == OmniPage::Watch {
                     display.set_brightness(0x18);
@@ -1030,93 +1066,256 @@ async fn main(_spawner: Spawner) {
                 cc_dirty = false;
             }
         } else if !swiping && !cc_dragging {
-            match page {
-                OmniPage::Watch => {
-                    if tap_event && watchface::is_apps_pill(last_touch_x, last_touch_y) {
-                        sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
-                        page = OmniPage::Apps;
-                        page_dirty = true;
-                    } else if matches!(swipe_event, Some(SwipeDirection::Up)) {
-                        sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
-                        page = OmniPage::Apps;
-                        page_dirty = true;
+            if !matches!(active_modal, OmniModal::None) {
+                let mut next_modal: Option<OmniModal> = None;
+                match &mut active_modal {
+                    OmniModal::AppConfirm { app_idx } => {
+                        let idx = *app_idx;
+                        if tap_event {
+                            match modals::tap_app_confirm(last_touch_x, last_touch_y) {
+                                AppConfirmAction::Confirm => {
+                                    sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
+                                    interactive_launch_req = Some(idx);
+                                    next_modal = Some(OmniModal::None);
+                                }
+                                AppConfirmAction::PickIcon => {
+                                    sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                    let icons = sd_storage
+                                        .as_mut()
+                                        .map(|sd| sd.list_available_icons())
+                                        .unwrap_or_default();
+                                    next_modal = Some(OmniModal::IconPicker(IconPicker::new(idx, icons)));
+                                    page_dirty = true;
+                                }
+                                AppConfirmAction::Cancel => {
+                                    sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                    next_modal = Some(OmniModal::None);
+                                    page_dirty = true;
+                                }
+                                AppConfirmAction::None => {}
+                            }
+                        }
                     }
-                }
-                OmniPage::Apps => {
-                    if let Some(app_idx) = app_deck.update(live_touch, dt_ms.max(1), apps_count) {
-                        sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
-                        launch_app_req = Some(app_idx);
+                    OmniModal::SlotReplace {
+                        app_idx,
+                        app_offset,
+                        app_size,
+                        fingerprint,
+                    } => {
+                        let (a_idx, a_off, a_sz, fp) = (*app_idx, *app_offset, *app_size, *fingerprint);
+                        if tap_event {
+                            match modals::tap_slot_replace(last_touch_x, last_touch_y, &flash_mgr, a_sz) {
+                                SlotReplaceAction::Replace(chosen_slot) => {
+                                    sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
+                                    flash_prepared_req = Some((a_idx, chosen_slot, a_off, a_sz, fp));
+                                    next_modal = Some(OmniModal::None);
+                                }
+                                SlotReplaceAction::Cancel => {
+                                    sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                    next_modal = Some(OmniModal::None);
+                                    page_dirty = true;
+                                }
+                                SlotReplaceAction::None => {}
+                            }
+                        }
                     }
-                    if app_deck.take_dirty() {
-                        page_dirty = true;
-                    } else if app_deck.is_animating(apps_count) || was_touching {
-                        Timer::after(Duration::from_millis(8)).await;
+                    OmniModal::SlotAction { slot_idx } => {
+                        let s_idx = *slot_idx;
+                        if tap_event {
+                            match modals::tap_slot_action(last_touch_x, last_touch_y) {
+                                SlotActionChoice::Boot => {
+                                    sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
+                                    boot_slot_req = Some(s_idx);
+                                    next_modal = Some(OmniModal::None);
+                                }
+                                SlotActionChoice::Clear => {
+                                    flash_mgr.clear_slot(s_idx);
+                                    sfx.play(&mut audio_codec, SoundEffect::ToggleOff, now);
+                                    app_deck.mark_dirty();
+                                    next_modal = Some(OmniModal::None);
+                                    page_dirty = true;
+                                }
+                                SlotActionChoice::Cancel => {
+                                    sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                    next_modal = Some(OmniModal::None);
+                                    page_dirty = true;
+                                }
+                                SlotActionChoice::None => {}
+                            }
+                        }
                     }
-                }
-                OmniPage::Vault => {
-                    if let Some(note_idx) = vault_reader.update(live_touch, dt_ms.max(1), notes_count) {
-                        if let Some(sd) = sd_storage.as_mut() {
-                            if let Some(raw) = sd.read_note_text(note_idx) {
-                                let title = sd
-                                    .notes
-                                    .get(note_idx)
-                                    .map(|n| n.display_name.clone())
-                                    .unwrap_or_default();
-                                vault_reader.open_markdown(note_idx, &title, &raw);
+                    OmniModal::IconPicker(picker) => {
+                        let a_idx = picker.app_idx;
+                        match picker.update(live_touch) {
+                            IconPickerEvent::Select(ic_idx) => {
+                                if let (Some(sd), Some(icon)) =
+                                    (sd_storage.as_mut(), picker.icons.get(ic_idx).cloned())
+                                {
+                                    let _ = sd.assign_icon_to_app(a_idx, &icon);
+                                }
+                                sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
+                                app_deck.mark_dirty();
+                                next_modal = Some(OmniModal::AppConfirm { app_idx: a_idx });
+                                page_dirty = true;
+                            }
+                            IconPickerEvent::ClearIcon => {
+                                if let Some(sd) = sd_storage.as_mut() {
+                                    let _ = sd.remove_app_icon(a_idx);
+                                }
+                                sfx.play(&mut audio_codec, SoundEffect::ToggleOff, now);
+                                app_deck.mark_dirty();
+                                next_modal = Some(OmniModal::AppConfirm { app_idx: a_idx });
+                                page_dirty = true;
+                            }
+                            IconPickerEvent::Cancel => {
                                 sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                next_modal = Some(OmniModal::AppConfirm { app_idx: a_idx });
+                                page_dirty = true;
+                            }
+                            IconPickerEvent::None => {
+                                if picker.take_dirty() {
+                                    page_dirty = true;
+                                } else if was_touching {
+                                    Timer::after(Duration::from_millis(8)).await;
+                                }
+                            }
+                        }
+                    }
+                    OmniModal::None => {}
+                }
+                if let Some(m) = next_modal {
+                    active_modal = m;
+                }
+
+                if boot_button.is_low() {
+                    sfx.play(&mut audio_codec, SoundEffect::PageSwipe, now);
+                    active_modal = match active_modal {
+                        OmniModal::IconPicker(ref p) => OmniModal::AppConfirm { app_idx: p.app_idx },
+                        _ => OmniModal::None,
+                    };
+                    page_dirty = true;
+                    Timer::after(Duration::from_millis(180)).await;
+                }
+            } else {
+                match page {
+                    OmniPage::Watch => {
+                        if tap_event && watchface::is_apps_pill(last_touch_x, last_touch_y) {
+                            sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                            page = OmniPage::Apps;
+                            page_dirty = true;
+                        } else if matches!(swipe_event, Some(SwipeDirection::Up)) {
+                            sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                            page = OmniPage::Apps;
+                            page_dirty = true;
+                        }
+                    }
+                    OmniPage::Apps => {
+                        if let Some(app_idx) = app_deck.update(live_touch, dt_ms.max(1), apps_count) {
+                            sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                            active_modal = OmniModal::AppConfirm { app_idx };
+                            page_dirty = true;
+                        }
+                        if app_deck.take_dirty() {
+                            page_dirty = true;
+                        } else if app_deck.is_animating(apps_count) || was_touching {
+                            Timer::after(Duration::from_millis(8)).await;
+                        }
+                    }
+                    OmniPage::Vault => {
+                        if let Some(note_idx) = vault_reader.update(live_touch, dt_ms.max(1), notes_count) {
+                            if let Some(sd) = sd_storage.as_mut() {
+                                if let Some(raw) = sd.read_note_text(note_idx) {
+                                    let title = sd
+                                        .notes
+                                        .get(note_idx)
+                                        .map(|n| n.display_name.clone())
+                                        .unwrap_or_default();
+                                    vault_reader.open_markdown(note_idx, &title, &raw);
+                                    sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                    page_dirty = true;
+                                }
+                            }
+                        }
+                        if vault_reader.take_dirty() {
+                            page_dirty = true;
+                        } else if vault_reader.is_animating(notes_count) || was_touching {
+                            Timer::after(Duration::from_millis(8)).await;
+                        }
+                    }
+                    OmniPage::Flash => {
+                        if tap_event {
+                            if let Some(slot) = storage_view::tap_slot(last_touch_x, last_touch_y, &flash_mgr) {
+                                sfx.play(&mut audio_codec, SoundEffect::UiTick, now);
+                                active_modal = OmniModal::SlotAction { slot_idx: slot };
                                 page_dirty = true;
                             }
                         }
                     }
-                    if vault_reader.take_dirty() {
-                        page_dirty = true;
-                    } else if vault_reader.is_animating(notes_count) || was_touching {
-                        Timer::after(Duration::from_millis(8)).await;
-                    }
                 }
-                OmniPage::Flash => {
-                    if tap_event {
-                        if let Some(slot) = storage_view::tap_slot(last_touch_x, last_touch_y, &flash_mgr) {
-                            sfx.play(&mut audio_codec, SoundEffect::ToggleOn, now);
-                            boot_slot_req = Some(slot);
-                        }
-                    }
-                }
-            }
 
-            if boot_button.is_low() {
-                sfx.play(&mut audio_codec, SoundEffect::PageSwipe, now);
-                if page == OmniPage::Vault && vault_reader.is_reading() {
-                    vault_reader.close_note();
-                } else {
-                    page = OmniPage::Watch;
+                if boot_button.is_low() {
+                    sfx.play(&mut audio_codec, SoundEffect::PageSwipe, now);
+                    if page == OmniPage::Vault && vault_reader.is_reading() {
+                        vault_reader.close_note();
+                    } else {
+                        page = OmniPage::Watch;
+                    }
+                    page_dirty = true;
+                    Timer::after(Duration::from_millis(180)).await;
                 }
-                page_dirty = true;
-                Timer::after(Duration::from_millis(180)).await;
             }
 
             if page_dirty {
-                render_page(
-                    page,
-                    &mut fb,
-                    lang,
-                    watchface_idx,
-                    hours,
-                    minutes,
-                    seconds,
-                    day,
-                    month,
-                    year,
-                    batt_present,
-                    batt_pct,
-                    charging,
-                    !sfx.sfx_enabled,
-                    usb_studio.host_connected,
-                    &app_deck,
-                    &vault_reader,
-                    &sd_storage,
-                    &flash_mgr,
-                );
+                match &active_modal {
+                    OmniModal::None => {
+                        render_page(
+                            page,
+                            &mut fb,
+                            lang,
+                            watchface_idx,
+                            hours,
+                            minutes,
+                            seconds,
+                            day,
+                            month,
+                            year,
+                            batt_present,
+                            batt_pct,
+                            charging,
+                            !sfx.sfx_enabled,
+                            usb_studio.host_connected,
+                            &app_deck,
+                            &vault_reader,
+                            &sd_storage,
+                            &flash_mgr,
+                        );
+                    }
+                    OmniModal::AppConfirm { app_idx } => {
+                        if let Some(app) = sd_storage.as_ref().and_then(|s| s.apps.get(*app_idx)) {
+                            modals::render_app_confirm(&mut fb, lang, app, &flash_mgr.meta);
+                        } else {
+                            active_modal = OmniModal::None;
+                        }
+                    }
+                    OmniModal::SlotReplace {
+                        app_idx,
+                        app_size,
+                        ..
+                    } => {
+                        let app_name = sd_storage
+                            .as_ref()
+                            .and_then(|s| s.apps.get(*app_idx))
+                            .map(|a| a.display_name.as_str())
+                            .unwrap_or("APP");
+                        modals::render_slot_replace(&mut fb, lang, &flash_mgr, app_name, *app_size);
+                    }
+                    OmniModal::SlotAction { slot_idx } => {
+                        modals::render_slot_action(&mut fb, lang, &flash_mgr, *slot_idx);
+                    }
+                    OmniModal::IconPicker(picker) => {
+                        picker.render(&mut fb, lang);
+                    }
+                }
                 fb.flush_vsync_async(&mut display, &mut te_pin).await;
                 page_dirty = false;
             }
@@ -1134,10 +1333,127 @@ async fn main(_spawner: Spawner) {
                 100,
             );
             fb.flush(&mut display);
-            let _ = flash_mgr.boot_slot(slot);
+            let _ = flash_mgr.boot_cached_slot(slot);
         }
 
-        if let Some(app_idx) = launch_app_req {
+        if let Some(app_idx) = interactive_launch_req {
+            sfx.shutdown(&mut audio_codec);
+            if active_cpu_mhz != 240 {
+                active_cpu_mhz = cpu_clock::set_cpu_mhz(240);
+            }
+            if let Some(sd) = sd_storage.as_mut() {
+                let app_name = sd
+                    .apps
+                    .get(app_idx)
+                    .map(|a| a.display_name.clone())
+                    .unwrap_or_default();
+                let _ = flash_progress::render_progress(
+                    &mut fb,
+                    lang,
+                    &app_name,
+                    peripherals::flash_manager::FlashStage::Validating,
+                    0,
+                );
+                fb.flush(&mut display);
+
+                match flash_mgr.prepare_sd_bin(sd, app_idx) {
+                    Ok(LaunchPlan::InstantBoot { slot }) => {
+                        let _ = flash_progress::render_progress(
+                            &mut fb,
+                            lang,
+                            &app_name,
+                            peripherals::flash_manager::FlashStage::Booting,
+                            100,
+                        );
+                        fb.flush(&mut display);
+                        if let Err(e) = flash_mgr.boot_cached_slot(slot) {
+                            let _ = flash_progress::render_error(&mut fb, lang, &app_name, e);
+                            fb.flush(&mut display);
+                            Timer::after(Duration::from_millis(1600)).await;
+                            page_dirty = true;
+                        }
+                    }
+                    Ok(LaunchPlan::FlashIntoFreeSlot {
+                        slot,
+                        app_offset,
+                        app_size,
+                        fingerprint,
+                    }) => {
+                        let res = flash_mgr.flash_and_boot_prepared(
+                            sd,
+                            app_idx,
+                            slot,
+                            app_offset,
+                            app_size,
+                            fingerprint,
+                            |stage, pct| {
+                                let _ = flash_progress::render_progress(&mut fb, lang, &app_name, stage, pct);
+                                fb.flush(&mut display);
+                            },
+                        );
+                        if let Err(e) = res {
+                            let _ = flash_progress::render_error(&mut fb, lang, &app_name, e);
+                            fb.flush(&mut display);
+                            Timer::after(Duration::from_millis(1600)).await;
+                            page_dirty = true;
+                        }
+                    }
+                    Ok(LaunchPlan::NeedSlotReplacement {
+                        app_offset,
+                        app_size,
+                        fingerprint,
+                    }) => {
+                        active_modal = OmniModal::SlotReplace {
+                            app_idx,
+                            app_offset,
+                            app_size,
+                            fingerprint,
+                        };
+                        page_dirty = true;
+                    }
+                    Err(e) => {
+                        let _ = flash_progress::render_error(&mut fb, lang, &app_name, e);
+                        fb.flush(&mut display);
+                        Timer::after(Duration::from_millis(1600)).await;
+                        page_dirty = true;
+                    }
+                }
+            }
+        }
+
+        if let Some((app_idx, chosen_slot, app_offset, app_size, fingerprint)) = flash_prepared_req {
+            sfx.shutdown(&mut audio_codec);
+            if active_cpu_mhz != 240 {
+                active_cpu_mhz = cpu_clock::set_cpu_mhz(240);
+            }
+            if let Some(sd) = sd_storage.as_mut() {
+                let app_name = sd
+                    .apps
+                    .get(app_idx)
+                    .map(|a| a.display_name.clone())
+                    .unwrap_or_default();
+                let res = flash_mgr.flash_and_boot_prepared(
+                    sd,
+                    app_idx,
+                    chosen_slot,
+                    app_offset,
+                    app_size,
+                    fingerprint,
+                    |stage, pct| {
+                        let _ = flash_progress::render_progress(&mut fb, lang, &app_name, stage, pct);
+                        fb.flush(&mut display);
+                    },
+                );
+                if let Err(e) = res {
+                    let _ = flash_progress::render_error(&mut fb, lang, &app_name, e);
+                    fb.flush(&mut display);
+                    Timer::after(Duration::from_millis(1600)).await;
+                    page_dirty = true;
+                }
+            }
+        }
+
+        if let Some(app_idx) = remote_launch_app_req {
             sfx.shutdown(&mut audio_codec);
             if active_cpu_mhz != 240 {
                 active_cpu_mhz = cpu_clock::set_cpu_mhz(240);

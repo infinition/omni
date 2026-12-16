@@ -40,6 +40,24 @@ pub enum FlashError {
     NoPartitionTable,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LaunchPlan {
+    InstantBoot {
+        slot: usize,
+    },
+    FlashIntoFreeSlot {
+        slot: usize,
+        app_offset: u32,
+        app_size: u32,
+        fingerprint: u32,
+    },
+    NeedSlotReplacement {
+        app_offset: u32,
+        app_size: u32,
+        fingerprint: u32,
+    },
+}
+
 #[derive(Clone, Copy)]
 pub struct SlotRecord {
     pub occupied: bool,
@@ -303,10 +321,8 @@ impl FlashManager {
         }
     }
 
-    /// Smart best-fit LRU allocator for tiered slots (e.g. 14 MB / 6 MB / 5 MB / 5 MB):
-    /// 1. Smallest unoccupied slot with capacity >= app_size (keeps 14 MB Mega Slot free for big apps)
-    /// 2. Otherwise least-recently-used slot with capacity >= app_size.
-    fn pick_slot_for_size(&self, app_size: u32) -> Option<usize> {
+    /// Smallest unoccupied slot with capacity >= app_size (keeps 14 MB Mega Slot free for big apps).
+    pub fn pick_free_slot_for_size(&self, app_size: u32) -> Option<usize> {
         let mut best_free: Option<(usize, u32)> = None;
         for i in 0..self.ota_count {
             let cap = self.ota_sizes[i];
@@ -316,9 +332,11 @@ impl FlashManager {
                 }
             }
         }
-        if let Some((idx, _)) = best_free {
-            return Some(idx);
-        }
+        best_free.map(|(idx, _)| idx)
+    }
+
+    /// Least-recently-used slot with capacity >= app_size (used for non-interactive remote launch).
+    pub fn pick_lru_slot_for_size(&self, app_size: u32) -> Option<usize> {
         let mut best_lru: Option<(usize, u32)> = None;
         for i in 0..self.ota_count {
             if self.ota_sizes[i] >= app_size {
@@ -329,6 +347,11 @@ impl FlashManager {
             }
         }
         best_lru.map(|(idx, _)| idx)
+    }
+
+    /// Returns true if at least one OTA slot has enough capacity for `app_size`.
+    pub fn has_any_slot_for_size(&self, app_size: u32) -> bool {
+        (0..self.ota_count).any(|i| self.ota_sizes[i] >= app_size)
     }
 
     pub fn save_meta(&mut self) {
@@ -397,34 +420,27 @@ impl FlashManager {
         esp_hal::system::software_reset();
     }
 
-    /// Inspect a `.bin` file on SD card (supports both app-only and merged images),
-    /// check if it's already cached in `ota_0..ota_5`, flash if needed, and boot it!
-    pub fn launch_sd_bin<SPI: SpiDevice, DELAY: DelayNs, F>(
-        &mut self,
+    /// Phase 1: Validate an SD `.bin` (supports both app-only and merged images),
+    /// compute its deterministic fingerprint, and decide whether it can instant-boot,
+    /// flash into a free slot, or requires the user to choose an occupied slot to replace.
+    pub fn prepare_sd_bin<SPI: SpiDevice, DELAY: DelayNs>(
+        &self,
         sd: &mut OmniSd<SPI, DELAY>,
         app_idx: usize,
-        mut on_progress: F,
-    ) -> Result<(), FlashError>
-    where
-        F: FnMut(FlashStage, u8),
-    {
+    ) -> Result<LaunchPlan, FlashError> {
         if self.ota_count == 0 {
             return Err(FlashError::NoPartitionTable);
         }
-        let display_name = sd
-            .apps
-            .get(app_idx)
-            .map(|a| a.display_name.clone())
-            .ok_or(FlashError::SdReadError)?;
+        if sd.apps.get(app_idx).is_none() {
+            return Err(FlashError::SdReadError);
+        }
 
-        on_progress(FlashStage::Validating, 0);
         let file_len = sd.open_app_read(app_idx).ok_or(FlashError::SdReadError)?;
         if file_len < 4096 {
             sd.close_open();
             return Err(FlashError::InvalidMagic);
         }
 
-        // Read first 4 KB to detect app-only vs merged firmware
         let mut buf = vec![0u8; 4096];
         if sd.read_open(&mut buf) < 32 {
             sd.close_open();
@@ -434,11 +450,10 @@ impl FlashManager {
         let mut app_offset: u32 = 0;
         let mut app_size: u32 = file_len;
 
-        // Check if this is a merged image (bootloader at 0x0 + partition table at 0x8000)
+        // Detect merged firmware image (bootloader at 0x0 + partition table at 0x8000)
         if file_len > 0x11000 && sd.seek_open(0x8000) {
             let mut pt_sec = [0u8; 512];
             if sd.read_open(&mut pt_sec) >= 64 && pt_sec[0] == 0xAA && pt_sec[1] == 0x50 {
-                // Scan embedded partition table entries (32 bytes each) for the first App partition
                 for ent_idx in 0..16 {
                     let o = ent_idx * 32;
                     if pt_sec[o] != 0xAA || pt_sec[o + 1] != 0x50 {
@@ -477,7 +492,6 @@ impl FlashManager {
             return Err(FlashError::TooLarge);
         }
 
-        // Read first 4 KB of the actual app image and verify ESP32-S3 magic + chip_id
         if !sd.seek_open(app_offset) || sd.read_open(&mut buf) < 32 {
             sd.close_open();
             return Err(FlashError::SdReadError);
@@ -488,12 +502,14 @@ impl FlashManager {
         }
         let chip_id = u16::from_le_bytes([buf[12], buf[13]]);
         if chip_id != ESP32S3_CHIP_ID {
-            println!("[FLASH] Wrong chip_id={} (expected ESP32-S3={})", chip_id, ESP32S3_CHIP_ID);
+            println!(
+                "[FLASH] Wrong chip_id={} (expected ESP32-S3={})",
+                chip_id, ESP32S3_CHIP_ID
+            );
             sd.close_open();
             return Err(FlashError::InvalidMagic);
         }
 
-        // Compute fast deterministic fingerprint (app_size + first 4 KB + last 4 KB)
         let mut fp = crc32_update(0xFFFF_FFFF, &app_size.to_le_bytes());
         fp = crc32_update(fp, &buf);
         let tail_off = app_offset + app_size.saturating_sub(4096);
@@ -503,29 +519,64 @@ impl FlashManager {
             fp = crc32_update(fp, &tail[..tn]);
         }
         fp ^= 0xFFFF_FFFF;
+        sd.close_open();
 
-        // Instant boot if already cached in a valid OTA slot!
         if let Some(slot) = self.meta.find_by_fingerprint(app_size, fp) {
             if slot < self.ota_count && self.ota_sizes[slot] >= app_size {
-                sd.close_open();
-                self.meta.use_counter = self.meta.use_counter.wrapping_add(1);
-                self.meta.slots[slot].last_used = self.meta.use_counter;
-                self.save_meta();
-                on_progress(FlashStage::Booting, 100);
-                return self.boot_slot(slot);
+                return Ok(LaunchPlan::InstantBoot { slot });
             }
         }
 
-        // Otherwise flash into best-fit LRU slot in 4 KB aligned chunks
-        let Some(slot) = self.pick_slot_for_size(app_size) else {
-            sd.close_open();
-            return Err(FlashError::TooLarge);
-        };
+        if let Some(slot) = self.pick_free_slot_for_size(app_size) {
+            return Ok(LaunchPlan::FlashIntoFreeSlot {
+                slot,
+                app_offset,
+                app_size,
+                fingerprint: fp,
+            });
+        }
+
+        if self.has_any_slot_for_size(app_size) {
+            return Ok(LaunchPlan::NeedSlotReplacement {
+                app_offset,
+                app_size,
+                fingerprint: fp,
+            });
+        }
+
+        Err(FlashError::TooLarge)
+    }
+
+    /// Phase 2: Stream a validated SD `.bin` into `slot`, persist slot metadata, and boot it.
+    pub fn flash_and_boot_prepared<SPI: SpiDevice, DELAY: DelayNs, F>(
+        &mut self,
+        sd: &mut OmniSd<SPI, DELAY>,
+        app_idx: usize,
+        slot: usize,
+        app_offset: u32,
+        app_size: u32,
+        fp: u32,
+        mut on_progress: F,
+    ) -> Result<(), FlashError>
+    where
+        F: FnMut(FlashStage, u8),
+    {
+        if self.ota_count == 0 || slot >= self.ota_count {
+            return Err(FlashError::NoPartitionTable);
+        }
         let dst_base = self.ota_offsets[slot];
         let slot_cap = self.ota_sizes[slot];
         if app_size > slot_cap {
-            sd.close_open();
             return Err(FlashError::TooLarge);
+        }
+        let display_name = sd
+            .apps
+            .get(app_idx)
+            .map(|a| a.display_name.clone())
+            .ok_or(FlashError::SdReadError)?;
+
+        if sd.open_app_read(app_idx).is_none() {
+            return Err(FlashError::SdReadError);
         }
 
         println!(
@@ -542,6 +593,7 @@ impl FlashManager {
             return Err(FlashError::SdReadError);
         }
 
+        let mut buf = vec![0u8; 4096];
         let mut written: u32 = 0;
         let mut last_pct: u8 = 255;
         while written < app_size {
@@ -583,6 +635,67 @@ impl FlashManager {
 
         on_progress(FlashStage::Booting, 100);
         self.boot_slot(slot)
+    }
+
+    /// Touch LRU timestamp and boot an already-cached slot.
+    pub fn boot_cached_slot(&mut self, slot: usize) -> Result<(), FlashError> {
+        if slot < self.ota_count {
+            self.meta.use_counter = self.meta.use_counter.wrapping_add(1);
+            self.meta.slots[slot].last_used = self.meta.use_counter;
+            self.save_meta();
+        }
+        self.boot_slot(slot)
+    }
+
+    /// Non-interactive launch (used by USB Studio remote launch): auto-evicts LRU slot if full.
+    pub fn launch_sd_bin<SPI: SpiDevice, DELAY: DelayNs, F>(
+        &mut self,
+        sd: &mut OmniSd<SPI, DELAY>,
+        app_idx: usize,
+        mut on_progress: F,
+    ) -> Result<(), FlashError>
+    where
+        F: FnMut(FlashStage, u8),
+    {
+        on_progress(FlashStage::Validating, 0);
+        match self.prepare_sd_bin(sd, app_idx)? {
+            LaunchPlan::InstantBoot { slot } => {
+                on_progress(FlashStage::Booting, 100);
+                self.boot_cached_slot(slot)
+            }
+            LaunchPlan::FlashIntoFreeSlot {
+                slot,
+                app_offset,
+                app_size,
+                fingerprint,
+            } => self.flash_and_boot_prepared(
+                sd,
+                app_idx,
+                slot,
+                app_offset,
+                app_size,
+                fingerprint,
+                on_progress,
+            ),
+            LaunchPlan::NeedSlotReplacement {
+                app_offset,
+                app_size,
+                fingerprint,
+            } => {
+                let slot = self
+                    .pick_lru_slot_for_size(app_size)
+                    .ok_or(FlashError::TooLarge)?;
+                self.flash_and_boot_prepared(
+                    sd,
+                    app_idx,
+                    slot,
+                    app_offset,
+                    app_size,
+                    fingerprint,
+                    on_progress,
+                )
+            }
+        }
     }
 
     pub fn otadata_offset(&self) -> u32 {

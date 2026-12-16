@@ -16,7 +16,9 @@ use embedded_sdmmc::{
 use esp_println::println;
 
 pub const ICON_DIM: usize = 48;
-pub const ICON_BYTES: usize = ICON_DIM * ICON_DIM * 2; // 4608 bytes big-endian RGB565
+pub const ICON_BYTES: usize = ICON_DIM * ICON_DIM * 2; // 4608 bytes big-endian RGB565 (legacy)
+pub const ICON_ALPHA_MAGIC: [u8; 4] = *b"OIA1";
+pub const ICON_ALPHA_BYTES: usize = 4 + ICON_BYTES + ICON_DIM * ICON_DIM; // 6916 bytes (OIA1 + RGB565 + A8)
 
 pub struct DummyTimeSource;
 
@@ -189,6 +191,15 @@ pub struct BinAppEntry {
 }
 
 #[derive(Clone)]
+pub struct SdIconEntry {
+    pub display_name: String,
+    pub base_name: String,
+    pub short_name: ShortFileName,
+    pub in_root: bool,
+    pub icon_data: Vec<u8>,
+}
+
+#[derive(Clone)]
 pub struct VaultNoteEntry {
     pub display_name: String,
     pub short_name: ShortFileName,
@@ -349,15 +360,19 @@ where
         });
     }
 
-    fn load_icon_in_dir(&mut self, dir: RawDirectory, base: &str) -> Option<Vec<u8>> {
-        let icon_name = format!("{}.ICO", base);
+    fn read_icon_bytes(&mut self, dir: RawDirectory, name: &str) -> Option<Vec<u8>> {
         let file = self
             .volume_mgr
-            .open_file_in_dir(dir, icon_name.as_str(), Mode::ReadOnly)
+            .open_file_in_dir(dir, name, Mode::ReadOnly)
             .ok()?;
-        let mut buf = vec![0u8; ICON_BYTES];
+        let flen = self.volume_mgr.file_length(file).unwrap_or(0) as usize;
+        if flen != ICON_BYTES && flen != ICON_ALPHA_BYTES {
+            let _ = self.volume_mgr.close_file(file);
+            return None;
+        }
+        let mut buf = vec![0u8; flen];
         let mut read_total = 0usize;
-        while read_total < ICON_BYTES {
+        while read_total < flen {
             match self.volume_mgr.read(file, &mut buf[read_total..]) {
                 Ok(0) => break,
                 Ok(n) => read_total += n,
@@ -365,11 +380,158 @@ where
             }
         }
         let _ = self.volume_mgr.close_file(file);
-        if read_total == ICON_BYTES {
+        if read_total == ICON_ALPHA_BYTES && buf[0..4] == ICON_ALPHA_MAGIC {
+            Some(buf)
+        } else if read_total == ICON_BYTES {
             Some(buf)
         } else {
             None
         }
+    }
+
+    fn load_icon_in_dir(&mut self, dir: RawDirectory, base: &str) -> Option<Vec<u8>> {
+        let icon_name = format!("{}.ICO", base);
+        self.read_icon_bytes(dir, icon_name.as_str())
+    }
+
+    /// List all valid Omni `.ICO` images found at root `/` and in `/APPS`
+    /// so the user can assign any icon regardless of its original filename.
+    pub fn list_available_icons(&mut self) -> Vec<SdIconEntry> {
+        self.close_open();
+        let mut candidates: Vec<(String, String, ShortFileName, bool)> = Vec::new();
+
+        // 1. Scan root / first
+        let _ = self.volume_mgr.iterate_dir(self.root_dir, |entry| {
+            if !entry.attributes.is_directory()
+                && !entry.attributes.is_hidden()
+                && is_ext(entry.name.extension(), "ICO")
+                && (entry.size as usize == ICON_BYTES || entry.size as usize == ICON_ALPHA_BYTES)
+            {
+                let base = core::str::from_utf8(entry.name.base_name())
+                    .unwrap_or("ICON")
+                    .trim();
+                candidates.push((
+                    format!("{}.ICO", base),
+                    String::from(base),
+                    entry.name.clone(),
+                    true,
+                ));
+            }
+        });
+
+        // 2. Scan /APPS
+        if let Some(dir) = self.apps_dir {
+            let _ = self.volume_mgr.iterate_dir(dir, |entry| {
+                if !entry.attributes.is_directory()
+                    && !entry.attributes.is_hidden()
+                    && is_ext(entry.name.extension(), "ICO")
+                    && (entry.size as usize == ICON_BYTES || entry.size as usize == ICON_ALPHA_BYTES)
+                {
+                    let base = core::str::from_utf8(entry.name.base_name())
+                        .unwrap_or("ICON")
+                        .trim();
+                    candidates.push((
+                        format!("{}.ICO", base),
+                        String::from(base),
+                        entry.name.clone(),
+                        false,
+                    ));
+                }
+            });
+        }
+
+        let mut out = Vec::new();
+        for (display_name, base_name, short_name, in_root) in candidates {
+            let dir = if in_root {
+                self.root_dir
+            } else {
+                match self.apps_dir {
+                    Some(d) => d,
+                    None => continue,
+                }
+            };
+            if let Some(icon_data) = self.read_icon_bytes(dir, display_name.as_str()) {
+                out.push(SdIconEntry {
+                    display_name,
+                    base_name,
+                    short_name,
+                    in_root,
+                    icon_data,
+                });
+            }
+        }
+        out
+    }
+
+    /// Assign an SD icon to `app_idx` by writing `<APP_BASE>.ICO` into the app's directory
+    /// and dynamically renaming (deleting the original source file if it does not belong to another app).
+    pub fn assign_icon_to_app(&mut self, app_idx: usize, icon: &SdIconEntry) -> bool {
+        self.close_open();
+        let Some(app) = self.apps.get(app_idx).cloned() else {
+            return false;
+        };
+        let target_dir = if app.in_apps_dir {
+            self.apps_dir.unwrap_or(self.root_dir)
+        } else {
+            self.root_dir
+        };
+        let source_in_apps = !icon.in_root;
+        let same_dir = source_in_apps == app.in_apps_dir;
+        let same_name = icon.base_name.eq_ignore_ascii_case(&app.base_name);
+        if same_dir && same_name {
+            return true;
+        }
+
+        let target_name = format!("{}.ICO", app.base_name);
+        let Ok(file) = self.volume_mgr.open_file_in_dir(
+            target_dir,
+            target_name.as_str(),
+            Mode::ReadWriteCreateOrTruncate,
+        ) else {
+            return false;
+        };
+        let write_ok = self.volume_mgr.write(file, &icon.icon_data).is_ok();
+        let _ = self.volume_mgr.close_file(file);
+        if !write_ok {
+            return false;
+        }
+
+        // Remove original source icon (dynamic rename) unless another app in that directory uses it
+        let owned_by_other_app = self.apps.iter().enumerate().any(|(i, other)| {
+            i != app_idx
+                && other.in_apps_dir == source_in_apps
+                && other.base_name.eq_ignore_ascii_case(&icon.base_name)
+        });
+        if !owned_by_other_app {
+            let src_dir = if icon.in_root {
+                self.root_dir
+            } else {
+                self.apps_dir.unwrap_or(self.root_dir)
+            };
+            let _ = self
+                .volume_mgr
+                .delete_file_in_dir(src_dir, &icon.short_name);
+        }
+
+        self.rescan();
+        true
+    }
+
+    /// Remove the custom icon assigned to `app_idx` (restores monogram squircle).
+    pub fn remove_app_icon(&mut self, app_idx: usize) -> bool {
+        self.close_open();
+        let Some(app) = self.apps.get(app_idx).cloned() else {
+            return false;
+        };
+        let dir = if app.in_apps_dir {
+            self.apps_dir.unwrap_or(self.root_dir)
+        } else {
+            self.root_dir
+        };
+        let name = format!("{}.ICO", app.base_name);
+        let ok = self.volume_mgr.delete_file_in_dir(dir, name.as_str()).is_ok();
+        self.rescan();
+        ok
     }
 
     pub fn close_open(&mut self) {
