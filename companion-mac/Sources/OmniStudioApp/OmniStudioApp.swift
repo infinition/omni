@@ -38,30 +38,49 @@ enum ScreenshotCapturer {
         let dec = JSONDecoder()
 
         let telemJSON = """
-        {"version":"0.1.0","batt_present":true,"batt_pct":100,"batt_mv":4105,"charging":true,"cpu_mhz":80,"sd_mb":30528,"apps":2,"notes":3,"lang":"en","face":0,"brightness":184,"volume":65,"silent":false,"slots":[{"slot":0,"occupied":true,"name":"WATCH.BIN","size":805648,"crc":"289DFBDF"},{"slot":1,"occupied":true,"name":"ORBIS.BIN","size":542208,"crc":"A419C20E"},{"slot":2,"occupied":false,"name":"","size":0,"crc":""},{"slot":3,"occupied":false,"name":"","size":0,"crc":""},{"slot":4,"occupied":false,"name":"","size":0,"crc":""},{"slot":5,"occupied":false,"name":"","size":0,"crc":""}]}
+        {"version":"0.1.5","batt_present":true,"batt_pct":98,"batt_mv":4120,"charging":true,"cpu_mhz":80,"sd_mb":30528,"apps":3,"notes":3,"lang":"en","face":0,"brightness":184,"volume":65,"silent":false,"slots":[{"slot":0,"occupied":true,"name":"BROOKESIA.BIN","size":9842688,"crc":"7C31A92F","cap_mb":14},{"slot":1,"occupied":true,"name":"WATCH.BIN","size":871184,"crc":"289DFBDF","cap_mb":6},{"slot":2,"occupied":true,"name":"ORBIS.BIN","size":542208,"crc":"A419C20E","cap_mb":5},{"slot":3,"occupied":false,"name":"","size":0,"crc":"","cap_mb":5}]}
         """
         let appsJSON = """
-        [{"idx":0,"name":"WATCH.BIN","size":871184,"slot":0,"icon":true,"dir":"APPS"},{"idx":1,"name":"ORBIS.BIN","size":542208,"slot":1,"icon":false,"dir":"APPS"}]
+        [{"idx":0,"name":"WATCH.BIN","size":871184,"slot":1,"icon":true,"dir":"APPS"},{"idx":1,"name":"ORBIS.BIN","size":542208,"slot":2,"icon":true,"dir":"APPS"},{"idx":2,"name":"BROOKESIA.BIN","size":9842688,"slot":0,"icon":true,"dir":"APPS"}]
         """
         let notesJSON = """
         [{"idx":0,"name":"WELCOME.MD","size":579,"dir":"VAULT"},{"idx":1,"name":"OMNI.MD","size":277,"dir":"VAULT"},{"idx":2,"name":"IDEAS.MD","size":167,"dir":"VAULT"}]
+        """
+        let sdJSON = """
+        [{"name":"SUNSET.JPG","size":184320,"is_dir":false},{"name":"DESK_FRAME.PNG","size":262144,"is_dir":false},{"name":"MOUNTAIN.BMP","size":411640,"is_dir":false}]
         """
         let reposJSON = """
         [{"repoSlug":"infinition/waveshare-watch-rs","targetFatName":"WATCH.BIN","installedTag":"v0.5.0","latestTag":"v0.5.0","latestBinURL":"https://github.com/infinition/waveshare-watch-rs/releases/latest","latestBinSize":871184,"latestReleaseURL":"https://github.com/infinition/waveshare-watch-rs/releases/latest"},{"repoSlug":"robin3951/waveshare_amoled_smartwatch","targetFatName":"CHRONOS.BIN","latestTag":"v0.0.7","latestBinURL":"https://github.com/robin3951/waveshare_amoled_smartwatch/releases/latest","latestBinSize":1323008,"latestReleaseURL":"https://github.com/robin3951/waveshare_amoled_smartwatch/releases/latest"}]
         """
 
         vm.connectedPort = "/dev/cu.usbmodem1101"
+        vm.availablePorts = ["/dev/cu.usbmodem1101"]
         vm.telemetry = try? dec.decode(OmniTelemetry.self, from: Data(telemJSON.utf8))
         vm.apps = (try? dec.decode([DeviceAppItem].self, from: Data(appsJSON.utf8))) ?? []
         vm.notes = (try? dec.decode([DeviceNoteItem].self, from: Data(notesJSON.utf8))) ?? []
+        vm.selectedSdDir = .apps
+        vm.sdFiles = (try? dec.decode([SdFileItem].self, from: Data(sdJSON.utf8))) ?? []
         vm.trackedRepos = (try? dec.decode([TrackedGitHubApp].self, from: Data(reposJSON.utf8))) ?? []
 
         renderTab(vm: vm, loc: loc, tab: .dashboard, outPath: "\(dir)/omni_studio_dashboard.png")
         renderTab(vm: vm, loc: loc, tab: .apps, outPath: "\(dir)/omni_studio_apps.png")
+        renderTab(vm: vm, loc: loc, tab: .sdCard, outPath: "\(dir)/omni_studio_sd_files.png")
+        renderView(
+            FlashConfiguratorSheet(vm: vm, loc: loc, previewSlotsMB: [14, 6, 5]),
+            size: NSSize(width: 720, height: 675),
+            outPath: "\(dir)/omni_studio_flash_allocator.png"
+        )
     }
 
     private static func renderTab(vm: OmniViewModel, loc: Localizer, tab: StudioTab, outPath: String) {
-        let size = NSSize(width: 960, height: 620)
+        renderView(
+            OmniStudioView(vm: vm, loc: loc, initialTab: tab),
+            size: NSSize(width: 960, height: 640),
+            outPath: outPath
+        )
+    }
+
+    private static func renderView<V: View>(_ content: V, size: NSSize, outPath: String) {
         let win = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: -2000, y: -2000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -72,7 +91,7 @@ enum ScreenshotCapturer {
         win.appearance = dark
         win.backgroundColor = NSColor(red: 0.10, green: 0.11, blue: 0.14, alpha: 1.0)
         win.title = "Omni Studio"
-        let root = OmniStudioView(vm: vm, loc: loc, initialTab: tab)
+        let root = content
             .frame(width: size.width, height: size.height)
             .background(Color(red: 0.10, green: 0.11, blue: 0.14))
             .preferredColorScheme(.dark)
@@ -82,7 +101,7 @@ enum ScreenshotCapturer {
         win.contentView = host
         win.orderBack(nil)
         win.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.45))
         host.layoutSubtreeIfNeeded()
 
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }

@@ -10,6 +10,7 @@ struct FlashConfiguratorSheet: View {
     @State private var flashSizeMB: Int = 32
     @State private var slotSizesMB: [Int] = [14, 6, 5, 5]
     @State private var resetMeta: Bool = true
+    var previewSlotsMB: [Int]? = nil
 
     private let slotPalette: [Color] = [.green, .blue, .purple, .orange, .pink, .teal]
 
@@ -270,6 +271,11 @@ struct FlashConfiguratorSheet: View {
         }
         .frame(minWidth: 600, idealWidth: 660, minHeight: 540, idealHeight: 620)
         .onAppear {
+            if let presetSlots = previewSlotsMB {
+                selectedPort = vm.connectedPort ?? "/dev/cu.usbmodem1101"
+                slotSizesMB = presetSlots
+                return
+            }
             vm.refreshPorts()
             selectedPort = vm.connectedPort ?? vm.availablePorts.first ?? ""
             if let existing = vm.telemetry?.slots, !existing.isEmpty {

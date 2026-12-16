@@ -21,7 +21,7 @@
 <img src="docs/screenshots/esp_obsidian_vault.png" alt="Omni Obsidian Vault reader" width="165">
 <img src="docs/screenshots/esp_control_center.png" alt="Omni Control Center" width="165">
 
-<p><i>Real captures straight from the ESP32-S3 410x502 AMOLED framebuffer: Solaris watchface, App Deck with custom RGB565 icons, Obsidian Markdown reader, and iOS-style Control Center.</i></p>
+<p><i>Real captures straight from the ESP32-S3 410x502 AMOLED framebuffer: Solaris watchface, App Deck with alpha-transparent OIA1 icons & FLASH/SD badges, Obsidian Markdown reader, and iOS-style Control Center.</i></p>
 
 [English](#english) | [Français](#francais)
 
@@ -61,10 +61,14 @@ Omni is designed to run alongside my other Rust projects targeting the same **Wa
 - **Compatible third-party `.bin` firmwares**: Omni automatically detects both app-only and merged ESP32-S3 binaries up to **14 MB**, including [`robin3951/waveshare_amoled_smartwatch`](https://github.com/robin3951/waveshare_amoled_smartwatch), `OLEDS3Watch`, `Essentia`, and Waveshare's official `ESP-Brookesia` / `LVGL v9` demos from [`waveshareteam/ESP32-S3-Touch-AMOLED-2.06`](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06/releases).
 
 <div align="center">
-<img src="docs/screenshots/omni_studio_apps.png" alt="Omni Studio for macOS" width="760">
+<img src="docs/screenshots/omni_studio_apps.png" alt="Omni Studio Apps on macOS" width="760">
+<br><br>
+<img src="docs/screenshots/omni_studio_flash_allocator.png" alt="Omni Studio Dynamic Flash Slot Allocator" width="375">
+&nbsp;&nbsp;
+<img src="docs/screenshots/omni_studio_sd_files.png" alt="Omni Studio SD Card Files Browser" width="375">
 </div>
 
-<p align="center"><i>Omni Studio on macOS: drag-and-drop .bin firmwares and .png icons, live 6-slot status, and one-click GitHub Releases updates.</i></p>
+<p align="center"><i>Omni Studio for macOS: drag-and-drop .bin firmwares & auto-trimmed alpha .png/.ico icons (top), interactive 32 MB dynamic slot allocator with auto-fill (bottom left), and full microSD file browser across /MP3, /IMAGES, /VIDEOS, /SCRIPTS, /APPS, /VAULT, and / (bottom right).</i></p>
 
 ### Features
 
@@ -81,12 +85,21 @@ Omni is designed to run alongside my other Rust projects targeting the same **Wa
   - **Omni Web Studio (Windows, Linux & macOS, `companion-web/`)**: zero-install Web Serial client (Chrome, Edge, Brave) speaking the exact same `OMNI` binary protocol for telemetry, `.bin` / `.png` / `.ico` / `.md` uploads (with auto-trim + `OIA1` alpha), full **SD Card Files** browser (`/MP3`, `/IMAGES`, `/VIDEOS`, `/SCRIPTS`, `/APPS`, `/VAULT`, `/`), RTC sync, GitHub Releases installs, and live ESP32-S3 PNG screenshot capture.
 
 <div align="center">
-<img src="docs/screenshots/esp_watch_chrono.png" alt="Omni Chrono analog watchface" width="190">
-&nbsp;&nbsp;
-<img src="docs/screenshots/esp_flash_slots.png" alt="Omni 32 MB 6-slot flash map" width="190">
+<img src="docs/screenshots/esp_watch_chrono.png" alt="Omni Chrono analog watchface" width="165">
+<img src="docs/screenshots/esp_app_confirm.png" alt="Omni launch and flash confirmation modal" width="165">
+<img src="docs/screenshots/esp_icon_picker.png" alt="Omni on-watch SD icon picker" width="165">
+<img src="docs/screenshots/esp_slot_action.png" alt="Omni individual flash slot boot or clear modal" width="165">
 </div>
 
-<p align="center"><i>Chrono analog dial (left) and live 32 MB 6-slot OTA flash map on the watch (right).</i></p>
+<p align="center"><i>On-watch UX: Chrono 60 FPS analog dial, launch/flash confirmation modal, live SD icon picker with dynamic renaming, and per-slot boot or clear action.</i></p>
+
+<div align="center">
+<img src="docs/screenshots/esp_flash_slots.png" alt="Omni 32 MB tiered OTA flash map" width="190">
+&nbsp;&nbsp;
+<img src="docs/screenshots/esp_slot_replace.png" alt="Omni slots full replacement picker" width="190">
+</div>
+
+<p align="center"><i>Live 32 MB tiered OTA slot map (left) and interactive slot replacement picker when all compatible slots are full (right).</i></p>
 
 ### Returning to Omni OS from Any Launched `.bin` (Zero USB Needed)
 

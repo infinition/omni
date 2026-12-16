@@ -465,6 +465,41 @@ async fn main(_spawner: Spawner) {
                         cc_open = true;
                         cc_dirty = true;
                     }
+                    5 => {
+                        page = OmniPage::Apps;
+                        active_modal = OmniModal::AppConfirm { app_idx: s as usize };
+                        page_dirty = true;
+                    }
+                    6 => {
+                        page = OmniPage::Flash;
+                        let sl = (s as usize).min(flash_mgr.ota_count().saturating_sub(1));
+                        active_modal = OmniModal::SlotAction { slot_idx: sl };
+                        page_dirty = true;
+                    }
+                    7 => {
+                        page = OmniPage::Apps;
+                        let icons = sd_storage
+                            .as_mut()
+                            .map(|sd| sd.list_available_icons())
+                            .unwrap_or_default();
+                        active_modal = OmniModal::IconPicker(IconPicker::new(s as usize, icons));
+                        page_dirty = true;
+                    }
+                    8 => {
+                        page = OmniPage::Apps;
+                        let sz = sd_storage
+                            .as_ref()
+                            .and_then(|sd| sd.apps.get(s as usize))
+                            .map(|a| a.size_bytes)
+                            .unwrap_or(1_200_000);
+                        active_modal = OmniModal::SlotReplace {
+                            app_idx: s as usize,
+                            app_offset: 0,
+                            app_size: sz,
+                            fingerprint: 0,
+                        };
+                        page_dirty = true;
+                    }
                     _ => {}
                 }
             }
