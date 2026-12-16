@@ -38,6 +38,7 @@ struct OmniStudioView: View {
     @ObservedObject var loc: Localizer
     @State private var selectedTab: StudioTab
     @State private var repoInput: String = ""
+    @State private var showFlashSheet: Bool = false
 
     init(vm: OmniViewModel, loc: Localizer, initialTab: StudioTab = .dashboard) {
         self.vm = vm
@@ -147,7 +148,7 @@ struct OmniStudioView: View {
                     .disabled(vm.isBusy)
 
                     Button {
-                        vm.installOmniFirmware()
+                        showFlashSheet = true
                     } label: {
                         Label(loc.t("studio_install_omni"), systemImage: "arrow.down.circle.fill")
                     }
@@ -165,6 +166,9 @@ struct OmniStudioView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 500)
+        .sheet(isPresented: $showFlashSheet) {
+            FlashConfiguratorSheet(vm: vm, loc: loc)
+        }
         .task {
             await vm.checkGitHubUpdates()
         }
@@ -252,6 +256,12 @@ struct OmniStudioView: View {
                         .buttonStyle(.bordered)
                         .disabled(vm.connectedPort == nil || vm.isBusy)
                     }
+                    Text(loc.t("studio_icon_guide"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(20)
@@ -387,6 +397,14 @@ struct OmniStudioView: View {
                 HStack {
                     Text(loc.t("studio_tab_slots")).font(.title2.bold())
                     Spacer()
+                    Button {
+                        showFlashSheet = true
+                    } label: {
+                        Label(loc.t("studio_configure_slots"), systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(vm.isBusy)
+
                     Button(loc.t("studio_clear_all")) {
                         vm.clearSlot(0xFF)
                     }
@@ -510,22 +528,26 @@ struct OmniStudioView: View {
     }
 
     private var sdFilesView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Picker("SD Folder", selection: Binding(
-                        get: { vm.selectedSdDir },
-                        set: { vm.selectSdDir($0) }
-                    )) {
-                        ForEach([OmniDir.mp3, OmniDir.apps, OmniDir.vault, OmniDir.root]) { dir in
-                            Text(dir.displayPath).tag(dir)
+        let orderedDirs: [OmniDir] = [.mp3, .images, .videos, .scripts, .apps, .vault, .root]
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(orderedDirs) { dir in
+                                let selected = vm.selectedSdDir == dir
+                                Button {
+                                    vm.selectSdDir(dir)
+                                } label: {
+                                    Label(dir.displayPath, systemImage: dir.symbolName)
+                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(selected ? .orange : .secondary)
+                                .controlSize(.small)
+                            }
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 360)
-
-                    Spacer()
 
                     Button(loc.t("studio_sd_upload")) {
                         pickFiles(types: [.item], dir: vm.selectedSdDir, rawToTargetDir: true)
@@ -535,13 +557,18 @@ struct OmniStudioView: View {
                     .disabled(vm.connectedPort == nil || vm.isBusy)
                 }
 
-                VStack(spacing: 8) {
-                    Image(systemName: "sdcard.fill")
+                VStack(spacing: 6) {
+                    Image(systemName: vm.selectedSdDir.symbolName)
                         .font(.system(size: 24))
                         .foregroundStyle(.orange)
                     Text("\(loc.t("studio_sd_drop")) (\(vm.selectedSdDir.displayPath))")
-                        .font(.callout)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(loc.t(vm.selectedSdDir.hintKey))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(18)
@@ -562,8 +589,8 @@ struct OmniStudioView: View {
                 } else {
                     ForEach(vm.sdFiles) { item in
                         HStack(spacing: 12) {
-                            Image(systemName: item.is_dir ? "folder.fill" : (item.name.hasSuffix(".MP3") ? "music.note" : "doc.fill"))
-                                .foregroundStyle(item.is_dir ? .blue : (item.name.hasSuffix(".MP3") ? .pink : .orange))
+                            Image(systemName: sdItemIcon(item))
+                                .foregroundStyle(sdItemColor(item))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.name).font(.body.weight(.medium))
                                 if !item.is_dir {
@@ -594,6 +621,30 @@ struct OmniStudioView: View {
         .onAppear {
             vm.selectSdDir(vm.selectedSdDir)
         }
+    }
+
+    private func sdItemIcon(_ item: SdFileItem) -> String {
+        if item.is_dir { return "folder.fill" }
+        let up = item.name.uppercased()
+        if up.hasSuffix(".MP3") || up.hasSuffix(".WAV") { return "music.note" }
+        if up.hasSuffix(".JPG") || up.hasSuffix(".JPEG") || up.hasSuffix(".PNG") || up.hasSuffix(".BMP") || up.hasSuffix(".ICO") { return "photo.fill" }
+        if up.hasSuffix(".MJPEG") || up.hasSuffix(".MJP") || up.hasSuffix(".AVI") || up.hasSuffix(".GIF") || up.hasSuffix(".MP4") { return "film.fill" }
+        if up.hasSuffix(".PY") || up.hasSuffix(".LUA") || up.hasSuffix(".JS") || up.hasSuffix(".SH") || up.hasSuffix(".TXT") { return "chevron.left.forwardslash.chevron.right" }
+        if up.hasSuffix(".BIN") { return "cpu" }
+        if up.hasSuffix(".MD") { return "doc.text.fill" }
+        return "doc.fill"
+    }
+
+    private func sdItemColor(_ item: SdFileItem) -> Color {
+        if item.is_dir { return .blue }
+        let up = item.name.uppercased()
+        if up.hasSuffix(".MP3") || up.hasSuffix(".WAV") { return .pink }
+        if up.hasSuffix(".JPG") || up.hasSuffix(".JPEG") || up.hasSuffix(".PNG") || up.hasSuffix(".BMP") || up.hasSuffix(".ICO") { return .green }
+        if up.hasSuffix(".MJPEG") || up.hasSuffix(".MJP") || up.hasSuffix(".AVI") || up.hasSuffix(".GIF") || up.hasSuffix(".MP4") { return .indigo }
+        if up.hasSuffix(".PY") || up.hasSuffix(".LUA") || up.hasSuffix(".JS") || up.hasSuffix(".SH") || up.hasSuffix(".TXT") { return .teal }
+        if up.hasSuffix(".BIN") { return .cyan }
+        if up.hasSuffix(".MD") { return .purple }
+        return .orange
     }
 
     private func formatSize(_ bytes: Int) -> String {

@@ -77,6 +77,9 @@ public enum OmniDir: UInt8, CaseIterable, Identifiable, Sendable {
     case vault = 1
     case root = 2
     case mp3 = 3
+    case images = 4
+    case videos = 5
+    case scripts = 6
 
     public var id: UInt8 { rawValue }
 
@@ -85,7 +88,34 @@ public enum OmniDir: UInt8, CaseIterable, Identifiable, Sendable {
         case .apps: return "/APPS"
         case .vault: return "/VAULT"
         case .mp3: return "/MP3"
+        case .images: return "/IMAGES"
+        case .videos: return "/VIDEOS"
+        case .scripts: return "/SCRIPTS"
         case .root: return "/"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .apps: return "square.grid.2x2"
+        case .vault: return "doc.text"
+        case .mp3: return "music.note"
+        case .images: return "photo.on.rectangle"
+        case .videos: return "film"
+        case .scripts: return "chevron.left.forwardslash.chevron.right"
+        case .root: return "sdcard"
+        }
+    }
+
+    public var hintKey: String {
+        switch self {
+        case .apps: return "studio_sd_hint_apps"
+        case .vault: return "studio_sd_hint_vault"
+        case .mp3: return "studio_sd_hint_mp3"
+        case .images: return "studio_sd_hint_images"
+        case .videos: return "studio_sd_hint_videos"
+        case .scripts: return "studio_sd_hint_scripts"
+        case .root: return "studio_sd_hint_root"
         }
     }
 }

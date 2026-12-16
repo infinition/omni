@@ -178,6 +178,9 @@ pub enum SdDirKind {
     Vault = 1,
     Root = 2,
     Mp3 = 3,
+    Images = 4,
+    Videos = 5,
+    Scripts = 6,
 }
 
 #[derive(Clone)]
@@ -212,12 +215,15 @@ where
     SPI: SpiDevice,
     DELAY: DelayNs,
 {
-    volume_mgr: VolumeManager<FlexibleSdDevice<SdCard<SPI, DELAY>>, DummyTimeSource>,
+    volume_mgr: VolumeManager<FlexibleSdDevice<SdCard<SPI, DELAY>>, DummyTimeSource, 8, 4, 1>,
     _volume: RawVolume,
     root_dir: RawDirectory,
     apps_dir: Option<RawDirectory>,
     vault_dir: Option<RawDirectory>,
     mp3_dir: Option<RawDirectory>,
+    images_dir: Option<RawDirectory>,
+    videos_dir: Option<RawDirectory>,
+    scripts_dir: Option<RawDirectory>,
     pub apps: Vec<BinAppEntry>,
     pub notes: Vec<VaultNoteEntry>,
     open_file: Option<RawFile>,
@@ -236,17 +242,23 @@ where
         let card_mb = card_bytes / (1024 * 1024);
 
         let dev = FlexibleSdDevice::wrap(sd_card).map_err(embedded_sdmmc::Error::DeviceError)?;
-        let mut volume_mgr = VolumeManager::new(dev, DummyTimeSource);
+        let mut volume_mgr = VolumeManager::new_with_limits(dev, DummyTimeSource, 5000);
         let volume = volume_mgr.open_raw_volume(VolumeIdx(0))?;
         let root_dir = volume_mgr.open_root_dir(volume)?;
 
-        // Ensure /APPS, /VAULT, and /MP3 directories exist for drag-and-drop & USB Studio
+        // Ensure standard Omni folders exist for drag-and-drop & USB Studio
         let _ = volume_mgr.make_dir_in_dir(root_dir, "APPS");
         let _ = volume_mgr.make_dir_in_dir(root_dir, "VAULT");
         let _ = volume_mgr.make_dir_in_dir(root_dir, "MP3");
+        let _ = volume_mgr.make_dir_in_dir(root_dir, "IMAGES");
+        let _ = volume_mgr.make_dir_in_dir(root_dir, "VIDEOS");
+        let _ = volume_mgr.make_dir_in_dir(root_dir, "SCRIPTS");
         let apps_dir = volume_mgr.open_dir(root_dir, "APPS").ok();
         let vault_dir = volume_mgr.open_dir(root_dir, "VAULT").ok();
         let mp3_dir = volume_mgr.open_dir(root_dir, "MP3").ok();
+        let images_dir = volume_mgr.open_dir(root_dir, "IMAGES").ok();
+        let videos_dir = volume_mgr.open_dir(root_dir, "VIDEOS").ok();
+        let scripts_dir = volume_mgr.open_dir(root_dir, "SCRIPTS").ok();
 
         let mut storage = Self {
             volume_mgr,
@@ -255,6 +267,9 @@ where
             apps_dir,
             vault_dir,
             mp3_dir,
+            images_dir,
+            videos_dir,
+            scripts_dir,
             apps: Vec::new(),
             notes: Vec::new(),
             open_file: None,
@@ -605,6 +620,9 @@ where
             SdDirKind::Vault => self.vault_dir.unwrap_or(self.root_dir),
             SdDirKind::Root => self.root_dir,
             SdDirKind::Mp3 => self.mp3_dir.unwrap_or(self.root_dir),
+            SdDirKind::Images => self.images_dir.unwrap_or(self.root_dir),
+            SdDirKind::Videos => self.videos_dir.unwrap_or(self.root_dir),
+            SdDirKind::Scripts => self.scripts_dir.unwrap_or(self.root_dir),
         }
     }
 

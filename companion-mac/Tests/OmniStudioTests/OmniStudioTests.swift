@@ -77,3 +77,30 @@ import Testing
     let topMidIdx = 2 * 48 + 24
     #expect(encoded[alphaOffset + topMidIdx] == 0)
 }
+
+@Test func partitionTableMatchesEspflashMd5() throws {
+    let table = try PartitionTableBuilder.encode(slotSizesMB: [14, 6, 5, 5], flashSizeMB: 32)
+    #expect(table.count == PartitionTableBuilder.partitionTableSize)
+    // Entry 9 is the MD5 footer (0xEB 0xEB + 14x 0xFF + 16-byte MD5)
+    let md5Entry = Array(table[(9 * 32)..<(10 * 32)])
+    #expect(md5Entry[0] == 0xEB && md5Entry[1] == 0xEB)
+    let md5Hex = md5Entry[16..<32].map { String(format: "%02x", $0) }.joined()
+    // Verified byte-for-byte against espflash-generated partitions/omni_32mb.csv
+    #expect(md5Hex == "5d4cf92d007efacc2527e0d54d37e786")
+}
+
+@Test func dynamicSlotFillOptions() {
+    let opts = PartitionTableBuilder.fillOptions(remainingMB: 16, currentSlotCount: 1, maxSlots: 6)
+    #expect(opts.count == 5)
+    #expect(opts[0].addedSizesMB == [16])
+    #expect(opts[1].addedSizesMB == [8, 8])
+    #expect(opts[2].addedSizesMB == [6, 5, 5])
+    #expect(opts[3].addedSizesMB == [4, 4, 4, 4])
+    #expect(opts[4].addedSizesMB == [4, 3, 3, 3, 3])
+    for o in opts {
+        #expect(o.addedSizesMB.reduce(0, +) == 16)
+    }
+
+    let dist = PartitionTableBuilder.distributeRemaining(slotSizesMB: [10, 10], flashSizeMB: 32)
+    #expect(dist == [15, 15])
+}

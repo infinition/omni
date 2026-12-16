@@ -375,12 +375,7 @@ impl UsbStudio {
                     self.send_frame(RSP_ERR, b"ARG");
                     return StudioEvent::None;
                 }
-                let kind = match self.payload[0] {
-                    0 => SdDirKind::Apps,
-                    1 => SdDirKind::Vault,
-                    3 => SdDirKind::Mp3,
-                    _ => SdDirKind::Root,
-                };
+                let kind = decode_dir_kind(self.payload[0]);
                 let name = core::str::from_utf8(&self.payload[1..len]).unwrap_or("");
                 if let Some(storage) = sd.as_mut() {
                     if storage.create_file(kind, name) {
@@ -423,12 +418,7 @@ impl UsbStudio {
                     self.send_frame(RSP_ERR, b"ARG");
                     return StudioEvent::None;
                 }
-                let kind = match self.payload[0] {
-                    0 => SdDirKind::Apps,
-                    1 => SdDirKind::Vault,
-                    3 => SdDirKind::Mp3,
-                    _ => SdDirKind::Root,
-                };
+                let kind = decode_dir_kind(self.payload[0]);
                 let name = core::str::from_utf8(&self.payload[1..len]).unwrap_or("");
                 if let Some(storage) = sd.as_mut() {
                     if storage.delete_file(kind, name) {
@@ -490,12 +480,7 @@ impl UsbStudio {
 
             CMD_LIST_DIR => {
                 let code = if len >= 1 { self.payload[0] } else { 2 };
-                let kind = match code {
-                    0 => SdDirKind::Apps,
-                    1 => SdDirKind::Vault,
-                    3 => SdDirKind::Mp3,
-                    _ => SdDirKind::Root,
-                };
+                let kind = decode_dir_kind(code);
                 let mut json = String::from("[");
                 if let Some(storage) = sd.as_mut() {
                     let entries = storage.list_dir(kind);
@@ -523,5 +508,17 @@ impl UsbStudio {
                 StudioEvent::None
             }
         }
+    }
+}
+
+fn decode_dir_kind(code: u8) -> SdDirKind {
+    match code {
+        0 => SdDirKind::Apps,
+        1 => SdDirKind::Vault,
+        3 => SdDirKind::Mp3,
+        4 => SdDirKind::Images,
+        5 => SdDirKind::Videos,
+        6 => SdDirKind::Scripts,
+        _ => SdDirKind::Root,
     }
 }

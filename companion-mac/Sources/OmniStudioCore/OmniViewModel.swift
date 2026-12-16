@@ -361,12 +361,21 @@ public final class OmniViewModel: ObservableObject {
         }
     }
 
-    /// 1-click full flash/restore of Omni OS (custom ONCE/DONE rollback bootloader +
-    /// 32 MB 14/6/5/5 MB partition table + Omni OS factory image) onto any auto-detected
-    /// ESP32-S3 USB port, even if the board was wiped or runs a third-party firmware.
-    public func installOmniFirmware() {
+    public func refreshPorts() {
+        availablePorts = OmniUsbClient.discoverPorts()
+    }
+
+    /// 1-click or custom-layout flash/restore of Omni OS (custom ONCE/DONE rollback bootloader +
+    /// dynamically generated partition table + Omni OS factory image) onto the selected ESP32-S3 port.
+    public func installOmniFirmware(
+        port explicitPort: String? = nil,
+        flashSizeMB: Int = 32,
+        slotSizesMB: [Int] = [14, 6, 5, 5],
+        resetMeta: Bool = true
+    ) {
         let ports = OmniUsbClient.discoverPorts()
-        guard let port = connectedPort ?? ports.first else {
+        availablePorts = ports
+        guard let port = explicitPort ?? connectedPort ?? ports.first else {
             errorMessage = "No ESP32-S3 USB port detected (/dev/cu.usbmodem*)"
             return
         }
@@ -384,18 +393,37 @@ public final class OmniViewModel: ObservableObject {
             return
         }
 
+        let patchedData: Data
+        do {
+            let baseData = try Data(contentsOf: imgURL)
+            patchedData = try PartitionTableBuilder.patchMergedImage(
+                baseData,
+                slotSizesMB: slotSizesMB,
+                flashSizeMB: flashSizeMB
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        let layoutSummary = slotSizesMB.map { "\($0)M" }.joined(separator: "/")
         isBusy = true
-        transferLabel = "Flashing Omni OS -> \(port)"
-        transferProgress = 0.25
+        transferLabel = "Flashing Omni OS (\(layoutSummary)) -> \(port)"
+        transferProgress = 0.20
         errorMessage = nil
         client.disconnect()
         connectedPort = nil
 
         Task {
+            let tmpImg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("omni_custom_\(UUID().uuidString).bin")
+            try? patchedData.write(to: tmpImg)
+
             let (ok1, out1) = await Task.detached {
-                Self.runEspflash(["write-bin", "--port", port, "0x0", imgURL.path])
+                Self.runEspflash(["write-bin", "--port", port, "0x0", tmpImg.path])
             }.value
-            transferProgress = 0.80
+            try? FileManager.default.removeItem(at: tmpImg)
+            transferProgress = 0.75
 
             var ok2 = false
             var out2 = ""
@@ -408,17 +436,30 @@ public final class OmniViewModel: ObservableObject {
                     return res
                 }.value
             }
+            transferProgress = 0.88
+
+            var ok3 = true
+            var out3 = ""
+            if ok1 && ok2 && resetMeta {
+                (ok3, out3) = await Task.detached {
+                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("omni_empty_meta.bin")
+                    try? Data(repeating: 0xFF, count: 4096).write(to: tmp)
+                    let res = Self.runEspflash(["write-bin", "--port", port, "0x12000", tmp.path])
+                    try? FileManager.default.removeItem(at: tmp)
+                    return res
+                }.value
+            }
 
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             isBusy = false
             transferLabel = ""
             transferProgress = 0
-            if ok1 && ok2 {
-                statusMessage = "Omni OS installed cleanly"
+            if ok1 && ok2 && ok3 {
+                statusMessage = "Omni OS flashed (\(layoutSummary))"
                 errorMessage = nil
                 scanAndConnect()
             } else {
-                errorMessage = ok1 ? out2 : out1
+                errorMessage = !ok1 ? out1 : (!ok2 ? out2 : out3)
             }
         }
     }

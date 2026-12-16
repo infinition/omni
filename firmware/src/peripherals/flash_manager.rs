@@ -17,7 +17,7 @@ use esp_storage::FlashStorage;
 use crate::peripherals::sdcard::OmniSd;
 
 pub const NUM_SLOTS: usize = 6;
-pub const MAX_APP_BYTES: u32 = 14 * 1024 * 1024; // Up to 14 MB (Mega Slot ota_0)
+pub const MAX_APP_BYTES: u32 = 30 * 1024 * 1024; // Up to 30 MB (dynamic based on partition table)
 const META_MAGIC: u32 = 0x4F4D_4E31; // "OMN1"
 const META_FLASH_FALLBACK: u32 = 0x12000;
 const ESP_IMAGE_MAGIC: u8 = 0xE9;
@@ -321,6 +321,16 @@ impl FlashManager {
         }
     }
 
+    pub fn max_slot_size(&self) -> u32 {
+        let mut max_sz = 0u32;
+        for i in 0..self.ota_count {
+            if self.ota_sizes[i] > max_sz {
+                max_sz = self.ota_sizes[i];
+            }
+        }
+        max_sz
+    }
+
     /// Smallest unoccupied slot with capacity >= app_size (keeps 14 MB Mega Slot free for big apps).
     pub fn pick_free_slot_for_size(&self, app_size: u32) -> Option<usize> {
         let mut best_free: Option<(usize, u32)> = None;
@@ -487,7 +497,8 @@ impl FlashManager {
             }
         }
 
-        if app_size > MAX_APP_BYTES || app_size < 4096 {
+        let max_allowed = self.max_slot_size().min(MAX_APP_BYTES);
+        if app_size > max_allowed || app_size < 4096 {
             sd.close_open();
             return Err(FlashError::TooLarge);
         }
